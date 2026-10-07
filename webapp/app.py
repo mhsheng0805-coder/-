@@ -496,7 +496,11 @@ def _migrate(cur, is_pg):
 
 def init_db():
     if IS_PG:
-        conn = psycopg2.connect(_DATABASE_URL)
+        try:
+            conn = psycopg2.connect(_DATABASE_URL, connect_timeout=10)
+        except Exception as e:
+            print(f'[init_db] 無法連接資料庫，跳過初始化: {e}')
+            return
         conn.autocommit = True          # 每個語句獨立 transaction，避免一個失敗拖垮後續
         cur = conn.cursor()
         for stmt in _SCHEMA_PG.split(';'):
