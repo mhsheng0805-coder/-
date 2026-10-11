@@ -1541,10 +1541,12 @@ def save_contract():
                  d.get('group_name',''), d.get('note',''), d.get('carry_next',0),
                  1 if d.get('cross_dept') else 0, cross_dept_data,
                  d.get('payment_type','當年'), d.get('installments',1), installment_data,
-                 expected_amount, expected_date, lead_dept, existing[0]))
+                 expected_amount, expected_date, lead_dept,
+                 existing['id'] if IS_PG else existing[0]))
             con.commit()
             con.close()
-            return jsonify({'status': 'ok', 'id': existing[0]})
+            eid = existing['id'] if IS_PG else existing[0]
+            return jsonify({'status': 'ok', 'id': eid})
         con.execute('''INSERT INTO contracts
             (year, dept, month, client, project_name, amount, sign_date,
              status, group_name, note, carry_next,
@@ -1561,7 +1563,7 @@ def save_contract():
     con.commit()
     if not d.get('id'):
         new_id = con.execute('SELECT last_insert_rowid()').fetchone()[0] if not IS_PG else \
-                 con.execute('SELECT lastval()').fetchone()[0]
+                 con.execute('SELECT lastval()').fetchone()['lastval']
         con.close()
         return jsonify({'status': 'ok', 'id': new_id})
     con.close()
