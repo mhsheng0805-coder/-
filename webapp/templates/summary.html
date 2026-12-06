@@ -316,14 +316,13 @@ function renderYTD(d) {
   const mgmtExp  = Math.round(svcExp  * 0.115);
   const ySign    = aSign  - bSign  - mgmtSign;
   const yExp     = aSign + aExp - (bSign + bUncl) - Math.round((svcSign + svcExp) * 0.115);
-  const yGoal    = d.income.find(r=>r.is_total)?.goal
-    ? (() => {
-        const gA = d.income.filter(r=>A_ITEMS.includes(r.item)).reduce((s,r)=>s+r.goal,0);
-        const gB = d.expense.filter(r=>B_ITEMS.includes(r.item)).reduce((s,r)=>s+r.goal,0);
-        const gSvc = (d.income.find(r=>r.item==='其他民間收入')?.goal||0)*0.115;
-        return gA - gB - gSvc;
-      })()
-    : 0;
+  // 目標：業務餘絀依公式；Y值目標用各部門「設定年度目標」填的 Y 值目標加總，沒有填才用公式
+  const gA = d.income.filter(r=>A_ITEMS.includes(r.item)).reduce((s,r)=>s+r.goal,0);
+  const gB = d.expense.filter(r=>B_ITEMS.includes(r.item)).reduce((s,r)=>s+r.goal,0);
+  const bizGoal = gA - gB;
+  const yGoalEntered = (d.dept_y || []).reduce((s,r)=>s+(r.y_goal||0),0);
+  const yGoal = yGoalEntered !== 0 ? yGoalEntered
+    : bizGoal - (d.income.find(r=>r.item==='其他民間收入')?.goal||0)*0.115;
 
   // 年度預估的財務貢獻：用各項年度預估計算
   const aEst    = d.income.filter(r => A_ITEMS.includes(r.item)).reduce((s,r)=>s+(r.estimate||0),0);
@@ -339,7 +338,7 @@ function renderYTD(d) {
     { label:'來自民間收入合計(X值)', goal: xGoal, signed: xSign, expected: incTotal?.expected||0, subtotal: xSubtotal, diff: xSubtotal - xGoal, est: incTotal?.estimate||0, style:'background:#c6efce;font-weight:bold;' },
     { label:'X值達成率', goal:'', signed: rateStr(xSign, xGoal), expected:'', subtotal: rateStr(xSubtotal, xGoal), diff:'', est: rateStr(incTotal?.estimate||0, xGoal), style:'background:#e8f5e9;color:#1a7a3c;' },
     { label:'其他民間收入支出小計', goal: expTotal?.goal||0, signed: expTotal?.actual||0, expected: expTotal?.unclaimed||0, subtotal: expTotal?.subtotal||0, diff: expTotal?.diff||0, est: expTotal?.estimate||0, style:'background:#ffc7c7;font-weight:bold;' },
-    { label:'業務餘絀', goal: yGoal, signed: aSign - bSign, expected: aExp - bUncl, subtotal: (aSign+aExp)-(bSign+bUncl), diff:'', est: aEst - bEst, style:'background:#fff3cd;font-weight:bold;' },
+    { label:'業務餘絀', goal: bizGoal, signed: aSign - bSign, expected: aExp - bUncl, subtotal: (aSign+aExp)-(bSign+bUncl), diff:'', est: aEst - bEst, style:'background:#fff3cd;font-weight:bold;' },
     { label:'管理費(×11.5%)', goal: Math.round((d.income.find(r=>r.item==='其他民間收入')?.goal||0)*0.115), signed: mgmtSign, expected: mgmtExp, subtotal: mgmtSign+mgmtExp, diff:'', est: mgmtEst, style:'' },
     { label:'財務貢獻(Y值)', goal: Math.round(yGoal), signed: ySign, expected:'', subtotal: yExp, diff: yExp - Math.round(yGoal), est: yEst, style:'background:#dce6f1;font-weight:bold;' },
     { label:'Y值達成率', goal:'', signed: rateStr(ySign, Math.round(yGoal)), expected:'', subtotal: rateStr(yExp, Math.round(yGoal)), diff:'', est: rateStr(yEst, Math.round(yGoal)), style:'background:#e8f0fb;color:#1f4e79;' },

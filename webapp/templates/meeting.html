@@ -110,6 +110,70 @@ function loadMeeting() {
   if (wordLink) wordLink.href = '/api/export_meeting_word?month=' + _month + '&depts=' + depts;
 }
 
+// 年度預估 = 小計與目標取大者（轉回專案設備使用費取小者）
+function annualEst(item, sub, goal) {
+  return item === '轉回專案設備使用費' ? Math.min(sub, goal) : Math.max(sub, goal);
+}
+function estRate(est, goal) { return goal !== 0 ? (est/goal*100).toFixed(1)+'%' : '-'; }
+const EST_TD = 'background:#fffde7;';
+
+// 財務貢獻(Y值)：依目標分析表，收入(a)、支出(b) 不含衍生收支；Y = a − b − 其他民間收入×11.5%
+const Y_INC = ['其他民間收入','配合款-產發署案收入','配合款-其他民間收入','其他專案-來自民間'];
+const Y_EXP = ['人事費','業務費','維護費','旅運費','材料費','產發署案配合款','配合款-其他民間','其他專案-民間','轉回專案設備使用費'];
+function deptY(d) {
+  const y = { netGoal:0, netSign:0, netSub:0, netEst:0, mgGoal:0, mgSign:0, mgSub:0, mgEst:0, yGoal: d.y_goal||0 };
+  d.income.filter(r => Y_INC.includes(r.item)).forEach(r => {
+    const a = r.amount||0, e = r.expected||0, g = r.goal||0;
+    y.netGoal += g; y.netSign += a; y.netSub += a + e; y.netEst += annualEst(r.item, a + e, g);
+    if (r.item === '其他民間收入') {
+      y.mgGoal = Math.round(g*0.115); y.mgSign = Math.round(a*0.115);
+      y.mgSub = Math.round((a+e)*0.115); y.mgEst = Math.round(annualEst(r.item, a+e, g)*0.115);
+    }
+  });
+  d.expense.filter(r => Y_EXP.includes(r.item)).forEach(r => {
+    const ucItem = UNCLAIM_MAP[r.item] || '';
+    const a = r.amount||0, u = ucItem ? ((d.unclaimed||{})[ucItem] || 0) : 0, g = r.goal||0;
+    y.netGoal -= g; y.netSign -= a; y.netSub -= a + u; y.netEst -= annualEst(r.item, a + u, g);
+  });
+  y.ySign = y.netSign - y.mgSign; y.ySub = y.netSub - y.mgSub; y.yEst = y.netEst - y.mgEst;
+  return y;
+}
+function sumY(list) {
+  const out = {};
+  list.forEach(y => Object.keys(y).forEach(k => { out[k] = (out[k]||0) + y[k]; }));
+  return out;
+}
+function yTableHtml(y) {
+  const n = v => v ? `<span style="${v < 0 ? 'color:#c0392b;' : ''}">${fmt(v)}</span>` : '-';
+  const rows = [
+    ['業務餘絀',        y.netGoal, y.netSign, y.netSub, y.netEst, false],
+    ['管理費(×11.5%)',  y.mgGoal,  y.mgSign,  y.mgSub,  y.mgEst,  false],
+    ['財務貢獻(Y值)',   y.yGoal,   y.ySign,   y.ySub,   y.yEst,   true],
+  ];
+  return `<table style="margin-top:12px;">
+    <thead><tr>
+      <th style="text-align:left; width:14%;">財務貢獻</th>
+      <th style="width:12%;">目標</th>
+      <th style="width:12%;">已達成</th>
+      <th style="width:9%;">已達成<br>達成率</th>
+      <th style="width:12%;">已達成+預計</th>
+      <th style="width:9%;">已達成+預計<br>達成率</th>
+      <th style="width:12%;background:#fff9c4;">年度預估</th>
+      <th style="width:9%;background:#fff9c4;">年度預估<br>達成率</th>
+    </tr></thead>
+    <tbody>${rows.map(([label, g, s, sub, est, isY]) => `<tr style="${isY ? 'background:#dce6f1;font-weight:bold;' : 'background:#fff8e1;'}">
+      <td>${label}</td>
+      <td class="text-right">${n(g)}</td>
+      <td class="text-right">${n(s)}</td>
+      <td class="text-center">${isY ? estRate(s, g) : ''}</td>
+      <td class="text-right">${n(sub)}</td>
+      <td class="text-center">${isY ? estRate(sub, g) : ''}</td>
+      <td class="text-right" style="${EST_TD}">${n(est)}</td>
+      <td class="text-center" style="${EST_TD}">${isY ? estRate(est, g) : ''}</td>
+    </tr>`).join('')}</tbody>
+  </table>`;
+}
+
 function renderMeeting(data) {
   const el = document.getElementById('meeting-content');
   let html = '';
@@ -157,9 +221,17 @@ function renderMeeting(data) {
             <th style="width:11%;">差異(預估-A)</th>
             <th style="width:9%;">已簽約達成率</th>
             <th style="width:9%;">已簽約+預計達成率</th>
+            <th style="width:11%;background:#fff9c4;">年度預估</th>
+            <th style="width:9%;background:#fff9c4;">年度預估達成率</th>
           </tr></thead>
           <tbody>`;
 
+    let sIncEst = 0;
+    INCOME_KEYS.forEach(item => {
+      if (item === '來自民間收入') return;
+      const s = sumInc[item];
+      sIncEst += annualEst(item, s.amount + s.expected, s.goal);
+    });
     INCOME_KEYS.forEach(item => {
       const s = sumInc[item];
       const isTotal = item === '來自民間收入';
@@ -179,6 +251,8 @@ function renderMeeting(data) {
         <td class="text-right" style="${ds}">${s.goal ? fmt(diff) : '-'}</td>
         <td class="text-center">${r1}</td>
         <td class="text-center">${r2}</td>
+        <td class="text-right" style="${EST_TD}">${(() => { const v = isTotal ? sIncEst : annualEst(item, f, s.goal); return v ? fmt(v) : '-'; })()}</td>
+        <td class="text-center" style="${EST_TD}">${estRate(isTotal ? sIncEst : annualEst(item, f, s.goal), s.goal)}</td>
       </tr>`;
     });
 
@@ -191,10 +265,17 @@ function renderMeeting(data) {
             <th style="width:14%;">已申請未核銷</th>
             <th style="width:14%;">本月止累計</th>
             <th style="width:10%;">達成率</th>
+            <th style="width:12%;background:#fff9c4;">年度預估</th>
+            <th style="width:9%;background:#fff9c4;">年度預估達成率</th>
           </tr></thead>
           <tbody>`;
 
-    let sExpClaimed = 0, sExpUnclaim = 0;
+    let sExpClaimed = 0, sExpUnclaim = 0, sExpEst = 0;
+    EXPENSE_KEYS.forEach(item => {
+      if (item === '其他民間收入支出') return;
+      const ucItem = UNCLAIM_MAP[item] || '';
+      sExpEst += annualEst(item, sumExp[item].amount + (ucItem ? (sumUc[ucItem] || 0) : 0), sumExp[item].goal);
+    });
     EXPENSE_KEYS.forEach(item => {
       const s = sumExp[item];
       const isTotal = item === '其他民間收入支出';
@@ -205,8 +286,9 @@ function renderMeeting(data) {
       if (!isTotal) { sExpClaimed += s.amount; sExpUnclaim += uc; }
       const dAmt = isTotal ? fmt(sExpClaimed) : (s.amount ? fmt(s.amount) : '-');
       const dUc  = isTotal ? fmt(sExpUnclaim) : (ucItem ? (uc ? fmt(uc) : '-') : '—');
-      const dSub = isTotal ? fmt(sExpClaimed+sExpUnclaim) : (sub > 0 ? fmt(sub) : '—');
-      const rate = s.goal > 0 ? ((isTotal ? (sExpClaimed+sExpUnclaim) : sub)/s.goal*100).toFixed(1)+'%' : '-';
+      const dSub = isTotal ? fmt(sExpClaimed+sExpUnclaim) : (sub !== 0 ? fmt(sub) : '—');
+      const rate = s.goal !== 0 ? ((isTotal ? (sExpClaimed+sExpUnclaim) : sub)/s.goal*100).toFixed(1)+'%' : '-';
+      const est = isTotal ? sExpEst : annualEst(item, sub, s.goal);
       html += `<tr style="${bg}">
         <td>${item}</td>
         <td class="text-right">${s.goal ? fmt(s.goal) : (s.goal < 0 ? fmt(s.goal) : '-')}</td>
@@ -214,10 +296,13 @@ function renderMeeting(data) {
         <td class="text-right">${dUc}</td>
         <td class="text-right">${dSub}</td>
         <td class="text-center">${rate}</td>
+        <td class="text-right" style="${EST_TD}">${est ? fmt(est) : '-'}</td>
+        <td class="text-center" style="${EST_TD}">${estRate(est, s.goal)}</td>
       </tr>`;
     });
 
     html += `</tbody></table>
+        ${yTableHtml(sumY(data.depts.map(deptY)))}
       </div>
     </div>`;
   }
@@ -246,9 +331,13 @@ function renderMeeting(data) {
             <th style="width:11%;">差異(預估-A)</th>
             <th style="width:9%;">已簽約達成率</th>
             <th style="width:9%;">已簽約+預計達成率</th>
+            <th style="width:11%;background:#fff9c4;">年度預估</th>
+            <th style="width:9%;background:#fff9c4;">年度預估達成率</th>
           </tr></thead>
           <tbody>`;
 
+    const incEstTotal = d.income.filter(r => r.item !== '來自民間收入')
+      .reduce((s, r) => s + annualEst(r.item, (r.amount||0) + (r.expected||0), r.goal||0), 0);
     d.income.forEach(r => {
       const isTotal = r.item === '來自民間收入';
       const bg = isTotal ? 'background:#c6efce; font-weight:bold;' : 'background:#ebf8ee;';
@@ -270,6 +359,8 @@ function renderMeeting(data) {
         <td class="text-right" style="${diffStyle}">${g > 0 ? fmt(diff) : '-'}</td>
         <td class="text-center">${rate1}</td>
         <td class="text-center">${rate2}</td>
+        <td class="text-right" style="${EST_TD}">${(() => { const v = isTotal ? incEstTotal : annualEst(r.item, f, g); return v ? fmt(v) : '-'; })()}</td>
+        <td class="text-center" style="${EST_TD}">${estRate(isTotal ? incEstTotal : annualEst(r.item, f, g), g)}</td>
       </tr>`;
     });
 
@@ -283,10 +374,16 @@ function renderMeeting(data) {
             <th style="width:14%;">已申請未核銷</th>
             <th style="width:14%;">本月止累計</th>
             <th style="width:10%;">達成率</th>
+            <th style="width:12%;background:#fff9c4;">年度預估</th>
+            <th style="width:9%;background:#fff9c4;">年度預估達成率</th>
           </tr></thead>
           <tbody>`;
 
     let expClaimedTotal = 0, expUnclaimTotal = 0;
+    const expEstTotal = d.expense.filter(r => r.item !== '其他民間收入支出').reduce((s, r) => {
+      const ucItem = UNCLAIM_MAP[r.item] || '';
+      return s + annualEst(r.item, (r.amount||0) + (ucItem ? (d.unclaimed[ucItem] || 0) : 0), r.goal||0);
+    }, 0);
     d.expense.forEach(r => {
       const isTotal = r.item === '其他民間收入支出';
       const bg = isTotal ? 'background:#ffc7c7; font-weight:bold;' : 'background:#fff0f0;';
@@ -296,10 +393,11 @@ function renderMeeting(data) {
       const uc = ucItem ? (d.unclaimed[ucItem] || 0) : 0;
       const sub = a + uc;
       if (!isTotal) { expClaimedTotal += a; expUnclaimTotal += uc; }
-      const displayAmt = isTotal ? fmt(expClaimedTotal) : (a > 0 ? fmt(a) : '-');
+      const displayAmt = isTotal ? fmt(expClaimedTotal) : (a !== 0 ? fmt(a) : '-');
       const displayUc  = isTotal ? fmt(expUnclaimTotal) : (ucItem ? (uc > 0 ? fmt(uc) : '-') : '—');
-      const displaySub = isTotal ? fmt(expClaimedTotal + expUnclaimTotal) : (sub > 0 ? fmt(sub) : '—');
-      const rate = g > 0 ? ((isTotal ? (expClaimedTotal+expUnclaimTotal) : sub)/g*100).toFixed(1)+'%' : '-';
+      const displaySub = isTotal ? fmt(expClaimedTotal + expUnclaimTotal) : (sub !== 0 ? fmt(sub) : '—');
+      const rate = g !== 0 ? ((isTotal ? (expClaimedTotal+expUnclaimTotal) : sub)/g*100).toFixed(1)+'%' : '-';
+      const est = isTotal ? expEstTotal : annualEst(r.item, sub, g);
       html += `<tr style="${bg}">
         <td>${r.item}</td>
         <td class="text-right">${g > 0 ? fmt(g) : (g < 0 ? fmt(g) : '-')}</td>
@@ -307,10 +405,13 @@ function renderMeeting(data) {
         <td class="text-right">${displayUc}</td>
         <td class="text-right">${displaySub}</td>
         <td class="text-center">${rate}</td>
+        <td class="text-right" style="${EST_TD}">${est ? fmt(est) : '-'}</td>
+        <td class="text-center" style="${EST_TD}">${estRate(est, g)}</td>
       </tr>`;
     });
 
     html += `</tbody></table>
+        ${yTableHtml(deptY(d))}
       </div>
     </div>`;
   });

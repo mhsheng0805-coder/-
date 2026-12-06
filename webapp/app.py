@@ -2461,7 +2461,8 @@ def api_meeting_data():
             g = goals.get(item, 0)
             amt = r.get('amount', 0) or 0
             expense.append({'item': item, 'goal': g, 'amount': amt})
-        result.append({'dept': dept, 'income': income, 'expense': expense, 'unclaimed': uc})
+        result.append({'dept': dept, 'income': income, 'expense': expense, 'unclaimed': uc,
+                       'y_goal': goals.get('財務貢獻(Y值)', 0) or 0})
     con.close()
     return jsonify({'month': month, 'depts': result})
 
@@ -3267,7 +3268,7 @@ def export_pptx():
         from pptx import Presentation
         from pptx.util import Inches, Pt, Emu
         from pptx.dml.color import RGBColor
-        from pptx.enum.text import PP_ALIGN
+        from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
         from pptx.oxml.ns import qn
         import copy
     except ImportError as e:
@@ -3278,15 +3279,15 @@ def export_pptx():
     ph = '%s' if IS_PG else '?'
     con = get_db()
 
-    # YTD 收入/支出資料
+    # YTD 收入/支出資料：每月存的是 1 月起的累計數，直接讀截止月份那一筆（不可加總各月）
     rev_rows = con.execute(
         f'SELECT dept, item, SUM(amount) as amt, SUM(expected_amount) as exp '
-        f'FROM revenue WHERE year={ph} AND month<={ph} GROUP BY dept, item',
+        f'FROM revenue WHERE year={ph} AND month={ph} GROUP BY dept, item',
         (year, thru)
     ).fetchall()
     uncl_rows = con.execute(
         f'SELECT dept, item, SUM(amount) as amt FROM unclaimed '
-        f'WHERE year={ph} AND month<={ph} GROUP BY dept, item',
+        f'WHERE year={ph} AND month={ph} GROUP BY dept, item',
         (year, thru)
     ).fetchall()
     goals_rows = con.execute(
@@ -3406,219 +3407,168 @@ def export_pptx():
     run3.text = f'紡織所 企劃處'
     run3.font.size = Pt(14); run3.font.color.rgb = RGBColor(0xBD, 0xD7, 0xEE); run3.font.name = '微軟正黑體'
 
-    # ── 共用：產生一張部門收支投影片 ──────────────────────
-    def make_dept_slide(dept_label, dept_rev_d, dept_uncl_d, dept_goals_d, page_no):
+    # ── 共用：產生部門收支投影片（收入一張、費用＋財務貢獻一張，欄位與部門每月頁面相同）──
+    def add_page_frame(title, page_no):
         slide = prs.slides.add_slide(blank_layout)
-
-        # 部門標題框
-        title_box = slide.shapes.add_textbox(Inches(0.2), Inches(0.1), Inches(5.0), Inches(0.45))
-        tf = title_box.text_frame
-        # 部門標題
-        p = tf.paragraphs[0]; run = p.add_run()
-        run.text = dept_label
-        run.font.size = Pt(16); run.font.bold = True; run.font.color.rgb = C_DARK_BLUE; run.font.name = '微軟正黑體'
-
-        unit_box = slide.shapes.add_textbox(Inches(11.8), Inches(0.05), Inches(1.3), Inches(0.35))
-        tf_u = unit_box.text_frame; p_u = tf_u.paragraphs[0]; p_u.alignment = PP_ALIGN.RIGHT
+        title_box = slide.shapes.add_textbox(Inches(0.2), Inches(0.08), Inches(10.5), Inches(0.55))
+        p = title_box.text_frame.paragraphs[0]; run = p.add_run()
+        run.text = title
+        run.font.size = Pt(22); run.font.bold = True; run.font.color.rgb = C_DARK_BLUE; run.font.name = '微軟正黑體'
+        unit_box = slide.shapes.add_textbox(Inches(11.3), Inches(0.2), Inches(1.85), Inches(0.4))
+        p_u = unit_box.text_frame.paragraphs[0]; p_u.alignment = PP_ALIGN.RIGHT
         run_u = p_u.add_run(); run_u.text = '單位：元'
-        run_u.font.size = Pt(8); run_u.font.color.rgb = RGBColor(0x60, 0x60, 0x60); run_u.font.name = '微軟正黑體'
-
-        pg_box = slide.shapes.add_textbox(Inches(12.8), Inches(7.1), Inches(0.4), Inches(0.3))
-        tf_p = pg_box.text_frame; p_pg = tf_p.paragraphs[0]; p_pg.alignment = PP_ALIGN.RIGHT
+        run_u.font.size = Pt(12); run_u.font.color.rgb = RGBColor(0x60, 0x60, 0x60); run_u.font.name = '微軟正黑體'
+        pg_box = slide.shapes.add_textbox(Inches(12.6), Inches(7.08), Inches(0.6), Inches(0.35))
+        p_pg = pg_box.text_frame.paragraphs[0]; p_pg.alignment = PP_ALIGN.RIGHT
         run_p = p_pg.add_run(); run_p.text = str(page_no)
-        run_p.font.size = Pt(9); run_p.font.color.rgb = RGBColor(0x80, 0x80, 0x80); run_p.font.name = '微軟正黑體'
+        run_p.font.size = Pt(11); run_p.font.color.rgb = RGBColor(0x80, 0x80, 0x80); run_p.font.name = '微軟正黑體'
+        return slide
 
-        # 篩選有資料的收入/支出行
-        inc_rows = [i for i in INCOME_DISPLAY
-                    if dept_rev_d.get(i,{}).get('amt',0) or dept_rev_d.get(i,{}).get('exp',0) or dept_goals_d.get(i,0)]
-        exp_rows = [i for i in EXPENSE_DISPLAY
-                    if dept_rev_d.get(i,{}).get('amt',0) or dept_uncl_d.get(i,0) or dept_goals_d.get(i,0)]
+    def draw_table(slide, header, rows, label_w, hdr_bg):
+        """rows: list of (bg, [(text, align, bold, color), ...])；字級依欄寬與最長數字自動放到最大"""
+        ncols = len(header)
+        total_w = 13.0
+        num_w = (total_w - label_w) / (ncols - 1)
+        max_chars = max([len(str(c[0])) for _, cells in rows for c in cells[1:]] + [6])
+        # 數字約 0.58em 寬，扣掉左右邊界 0.1"
+        fit = int((num_w - 0.1) * 72 / (max_chars * 0.58))
+        n = len(rows) + 1
+        row_h_in = min(0.72, 6.2 / n)   # 表格最多到 6.95"，不蓋到頁碼
+        body_sz = max(10, min(20, fit, int(row_h_in * 72 * 0.6)))
+        hdr_sz = max(10, min(body_sz, 15))
+        tbl_h = Inches(row_h_in * n)
+        table = slide.shapes.add_table(n, ncols, Inches(0.17), Inches(0.75), Inches(total_w), tbl_h).table
+        table.columns[0].width = Inches(label_w)
+        for ci in range(1, ncols): table.columns[ci].width = Inches(num_w)
+        for ri in range(n): table.rows[ri].height = int(tbl_h / n)
 
-        # 總收入/支出
-        x_signed  = dept_rev_d.get(INCOME_TOTAL_ITEM,{}).get('amt',0) or sum(dept_rev_d.get(i,{}).get('amt',0) for i in inc_rows)
-        x_exp     = dept_rev_d.get(INCOME_TOTAL_ITEM,{}).get('exp',0) or sum(dept_rev_d.get(i,{}).get('exp',0) for i in inc_rows)
-        x_goal    = dept_goals_d.get(INCOME_TOTAL_ITEM,0) or sum(dept_goals_d.get(i,0) for i in inc_rows)
-        x_subtot  = x_signed + x_exp
+        def fill(ri, ci, txt, bold, bg, color, align, sz):
+            cell = table.cell(ri, ci)
+            cell.margin_left = cell.margin_right = Inches(0.05)
+            cell.margin_top = cell.margin_bottom = Inches(0.02)
+            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            set_cell(cell, txt, bold=bold, size=sz, bg=bg, color=color, align=align)
 
-        # 已存的合計數已含未核銷，實際報支改由各項加總
-        exp_actual = sum(dept_rev_d.get(i,{}).get('amt',0) for i in exp_rows)
-        exp_uncl   = sum(dept_uncl_d.get(i,0) for i in exp_rows)
-        exp_goal   = dept_goals_d.get('其他民間收入支出',0) or sum(dept_goals_d.get(i,0) for i in exp_rows)
-        exp_subtot = exp_actual + exp_uncl
+        for ci, h in enumerate(header):
+            fill(0, ci, h, True, hdr_bg, C_WHITE, 'left' if ci == 0 else 'center', hdr_sz)
+        for ri, (bg, cells) in enumerate(rows, 1):
+            for ci, (txt, align, bold, color) in enumerate(cells):
+                fill(ri, ci, txt, bold, bg, color, align, body_sz)
 
-        svc_signed = dept_rev_d.get('其他民間收入',{}).get('amt',0)
-        svc_exp    = dept_rev_d.get('其他民間收入',{}).get('exp',0)
-        svc_g      = dept_goals_d.get('其他民間收入',0)
-        mgmt_fee   = round((svc_signed + svc_exp) * 0.115)
+    C_RED   = RGBColor(0xC0, 0x00, 0x00)
+    C_GREEN = RGBColor(0x1A, 0x7A, 0x3C)
+    C_INC_H = RGBColor(0x37, 0x86, 0x10)
+    C_YBG   = RGBColor(0xDC, 0xE6, 0xF1)
+    C_EST   = RGBColor(0xFF, 0xF9, 0xC4)
 
-        # 財務貢獻：依目標分析表，收入(a)、支出(b) 只計 Y 值項目（不含衍生收支）
+    def make_dept_slide(dept_label, dept_rev_d, dept_uncl_d, dept_goals_d, page_no):
         def _amt(i):  return dept_rev_d.get(i,{}).get('amt',0)
         def _exp(i):  return dept_rev_d.get(i,{}).get('exp',0)
+        def _ucl(i):  return dept_uncl_d.get(i,0)
+        def _g(i):    return dept_goals_d.get(i,0)
+        def num(v, bold=False, color=None):  return (fmtv(v), 'right', bold, color)
+        def txt(v, bold=False, color=None, align='center'):  return (v, align, bold, color)
+        def diff(a, g, bold=False):
+            return (diff_str(a, g), 'right', bold, (C_RED if a < g else C_GREEN) if g else None)
+        def neg(v):  return C_RED if v < 0 else None
+
+        # ── 收入 ──
+        x_goal = _g(INCOME_TOTAL_ITEM) or sum(_g(i) for i in INCOME_DISPLAY)
+        x_signed = sum(_amt(i) for i in INCOME_DISPLAY)
+        x_exp    = sum(_exp(i) for i in INCOME_DISPLAY)
+        x_subtot = x_signed + x_exp
+        x_est    = sum(annual_estimate(i, _amt(i)+_exp(i), _g(i)) for i in INCOME_DISPLAY)
+
+        inc_rows = []
+        for item in INCOME_DISPLAY:
+            g, s, e = _g(item), _amt(item), _exp(item); sub = s + e
+            est = annual_estimate(item, sub, g)
+            inc_rows.append((C_INC_LIGHT, [
+                txt(INCOME_LABEL.get(item, item), align='left'),
+                num(g), num(s), num(e), num(sub), diff(sub, g),
+                txt(rate_str(s, g)), txt(rate_str(sub, g)),
+                num(est), txt(rate_str(est, g))]))
+        inc_rows.append((C_INC_TOTAL, [
+            txt('來自民間收入合計(X值)', bold=True, align='left'),
+            num(x_goal, True), num(x_signed, True), num(x_exp, True), num(x_subtot, True), diff(x_subtot, x_goal, True),
+            txt(rate_str(x_signed, x_goal), True), txt(rate_str(x_subtot, x_goal), True),
+            num(x_est, True), txt(rate_str(x_est, x_goal), True)]))
+
+        slide = add_page_frame(f'{dept_label}　收入（1-{thru}月）', page_no)
+        draw_table(slide,
+                   ['收入項目', '年度預算(A)', '已簽約', '預計簽約', '小計(B)', '差異(B)-(A)',
+                    '已簽約\n達成率', '已簽約\n+預計\n達成率', '年度預估', '年度預估\n達成率'],
+                   inc_rows, 2.5, C_INC_H)
+
+        # ── 費用 ──
+        exp_goal   = _g('其他民間收入支出') or sum(_g(i) for i in EXPENSE_DISPLAY)
+        exp_actual = sum(_amt(i) for i in EXPENSE_DISPLAY)   # 已存的合計數已含未核銷，改由各項加總
+        exp_uncl   = sum(_ucl(i) for i in EXPENSE_DISPLAY)
+        exp_subtot = exp_actual + exp_uncl
+        exp_est    = sum(annual_estimate(i, _amt(i)+_ucl(i), _g(i)) for i in EXPENSE_DISPLAY)
+
+        exp_rows = []
+        for item in EXPENSE_DISPLAY:
+            g, a, u = _g(item), _amt(item), _ucl(item); sub = a + u
+            est = annual_estimate(item, sub, g)
+            exp_rows.append((C_EXP_LIGHT, [
+                txt(item, align='left'), num(g), num(a), num(u), num(sub),
+                (diff_str(sub, g), 'right', False, None),
+                txt(rate_str(sub, g)), num(est), txt(rate_str(est, g))]))
+        exp_rows.append((C_EXP_TOTAL, [
+            txt('其他民間收入支出', bold=True, align='left'),
+            num(exp_goal, True), num(exp_actual, True), num(exp_uncl, True), num(exp_subtot, True),
+            (diff_str(exp_subtot, exp_goal), 'right', True, None),
+            txt(rate_str(exp_subtot, exp_goal), True), num(exp_est, True), txt(rate_str(exp_est, exp_goal), True)]))
+
+        # ── 財務貢獻：依目標分析表，收入(a)、支出(b) 只計 Y 值項目（不含衍生收支）──
+        svc_signed, svc_exp, svc_g = _amt('其他民間收入'), _exp('其他民間收入'), _g('其他民間收入')
         a_signed = sum(_amt(i) for i in Y_INCOME_ITEMS)
         a_exp    = sum(_exp(i) for i in Y_INCOME_ITEMS)
         b_actual = sum(_amt(i) for i in Y_EXPENSE_ITEMS)
-        b_uncl   = sum(dept_uncl_d.get(i,0) for i in Y_EXPENSE_ITEMS)
-        a_est    = sum(annual_estimate(i, _amt(i)+_exp(i), dept_goals_d.get(i,0)) for i in Y_INCOME_ITEMS)
-        b_est    = sum(annual_estimate(i, _amt(i)+dept_uncl_d.get(i,0), dept_goals_d.get(i,0)) for i in Y_EXPENSE_ITEMS)
-        mgmt_est = round(annual_estimate('其他民間收入', svc_signed+svc_exp, svc_g) * 0.115)
+        b_uncl   = sum(_ucl(i) for i in Y_EXPENSE_ITEMS)
+        a_goal   = sum(_g(i) for i in Y_INCOME_ITEMS)
+        b_goal   = sum(_g(i) for i in Y_EXPENSE_ITEMS)
+        a_est    = sum(annual_estimate(i, _amt(i)+_exp(i), _g(i)) for i in Y_INCOME_ITEMS)
+        b_est    = sum(annual_estimate(i, _amt(i)+_ucl(i), _g(i)) for i in Y_EXPENSE_ITEMS)
 
-        net_signed = a_signed - b_actual
-        net_val    = (a_signed + a_exp) - (b_actual + b_uncl)
-        net_est    = a_est - b_est
-        y_signed   = net_signed - round(svc_signed * 0.115)
-        y_val      = net_val - mgmt_fee
-        y_est      = net_est - mgmt_est
-        y_goal     = dept_goals_d.get('財務貢獻(Y值)', 0)
+        net_goal, net_signed = a_goal - b_goal, a_signed - b_actual
+        net_val,  net_est    = (a_signed + a_exp) - (b_actual + b_uncl), a_est - b_est
+        mg_goal   = round(svc_g * 0.115)
+        mg_signed = round(svc_signed * 0.115)
+        mg_val    = round((svc_signed + svc_exp) * 0.115)
+        mg_est    = round(annual_estimate('其他民間收入', svc_signed + svc_exp, svc_g) * 0.115)
+        y_goal    = _g('財務貢獻(Y值)')
+        y_signed, y_val, y_est = net_signed - mg_signed, net_val - mg_val, net_est - mg_est
 
-        # 表格結構：1行標頭 + inc_rows + 3行(X合計/達成率) + 1行支出頭 + exp_rows + 5行(合計/餘絀/管費/Y值/Y率)
-        INC_R  = 1 + len(inc_rows) + 2
-        EXP_R  = 1 + len(exp_rows) + 5
-        NROWS  = INC_R + EXP_R
-        COLS   = 7
-        COL_W  = [Inches(2.85), Inches(1.42), Inches(1.42), Inches(1.42), Inches(1.42), Inches(1.42), Inches(1.42)]
-        tbl_h  = Inches(6.85)
-        table  = slide.shapes.add_table(NROWS, COLS, Inches(0.15), Inches(0.52), sum(COL_W), tbl_h).table
-        for ci, w in enumerate(COL_W): table.columns[ci].width = w
-        row_h = int(tbl_h / NROWS)
-        for ri in range(NROWS): table.rows[ri].height = row_h
+        exp_rows.append((C_NET_BG, [
+            txt('業務餘絀', bold=True, align='left'), num(net_goal, True), num(net_signed, True, neg(net_signed)),
+            txt('-'), num(net_val, True, neg(net_val)), txt(''), txt(''),
+            num(net_est, True, neg(net_est)), txt('')]))
+        exp_rows.append((C_RATE_BG, [
+            txt('管理費(×11.5%)', bold=True, align='left'), num(mg_goal), num(mg_signed), txt('-'),
+            num(mg_val), txt(''), txt(''), num(mg_est), txt('')]))
+        exp_rows.append((C_YBG, [
+            txt('財務貢獻(Y值)', bold=True, color=C_DARK_BLUE, align='left'),
+            num(y_goal, True, C_DARK_BLUE), num(y_signed, True, neg(y_signed) or C_DARK_BLUE), txt('-'),
+            num(y_val, True, neg(y_val) or C_DARK_BLUE), diff(y_val, y_goal, True),
+            txt(rate_str(y_val, y_goal), True), num(y_est, True, neg(y_est) or C_DARK_BLUE),
+            txt(rate_str(y_est, y_goal), True)]))
 
-        def sc(ri, ci, txt, bold=False, bg=None, color=None, align='center', sz=8):
-            set_cell(table.cell(ri,ci), txt, bold=bold, size=sz, bg=bg, color=color, align=align)
-
-        C_RED = RGBColor(0xC0,0x00,0x00)
-        C_INC_H = RGBColor(0x37,0x86,0x10)
-
-        # 收入標頭
-        sc(0,0,'收入項目',bold=True,bg=C_INC_H,color=C_WHITE,align='left')
-        sc(0,1,'年度預算(A)',bold=True,bg=C_INC_H,color=C_WHITE)
-        sc(0,2,f'1-{thru}月 已簽約/已收',bold=True,bg=C_INC_H,color=C_WHITE)
-        sc(0,3,'預計簽約',bold=True,bg=C_INC_H,color=C_WHITE)
-        sc(0,4,'小計(B)',bold=True,bg=C_INC_H,color=C_WHITE)
-        sc(0,5,'差異=(B)-(A)',bold=True,bg=C_INC_H,color=C_WHITE)
-        sc(0,6,'年度預估',bold=True,bg=C_INC_H,color=C_WHITE)
-
-        # 收入資料行（年度預估 = 小計與年度預算取大者）
-        x_est = 0
-        for i, item in enumerate(inc_rows):
-            label = INCOME_LABEL.get(item, item)
-            d = dept_rev_d.get(item, {})
-            signed = d.get('amt', 0); exp_v = d.get('exp', 0)
-            goal = dept_goals_d.get(item, 0)
-            subtot = signed + exp_v
-            ri = 1 + i
-            sc(ri,0,label,bg=C_INC_LIGHT,align='left')
-            sc(ri,1,fmtv(goal),bg=C_INC_LIGHT,align='right')
-            sc(ri,2,fmtv(signed),bg=C_INC_LIGHT,align='right')
-            sc(ri,3,fmtv(exp_v),bg=C_INC_LIGHT,align='right')
-            sc(ri,4,fmtv(subtot),bg=C_INC_LIGHT,align='right')
-            sc(ri,5,diff_str(subtot,goal),bg=C_INC_LIGHT,align='right',
-               color=C_RED if subtot<goal else RGBColor(0x1A,0x7A,0x3C))
-            sc(ri,6,fmtv(annual_estimate(item,subtot,goal)),bg=C_INC_LIGHT,align='right')
-            x_est += annual_estimate(item, subtot, goal)
-
-        # X值合計
-        ri_x = 1 + len(inc_rows)
-        sc(ri_x,0,'來自民間收入合計(X值)(A)',bold=True,bg=C_INC_TOTAL,align='left')
-        sc(ri_x,1,fmtv(x_goal),bold=True,bg=C_INC_TOTAL,align='right')
-        sc(ri_x,2,fmtv(x_signed),bold=True,bg=C_INC_TOTAL,align='right')
-        sc(ri_x,3,fmtv(x_exp),bold=True,bg=C_INC_TOTAL,align='right')
-        sc(ri_x,4,fmtv(x_subtot),bold=True,bg=C_INC_TOTAL,align='right')
-        sc(ri_x,5,diff_str(x_subtot,x_goal),bold=True,bg=C_INC_TOTAL,align='right',
-           color=C_RED if x_subtot<x_goal else RGBColor(0x1A,0x7A,0x3C))
-        sc(ri_x,6,fmtv(x_est),bold=True,bg=C_INC_TOTAL,align='right')
-
-        # X值達成率
-        ri_xr = ri_x + 1
-        sc(ri_xr,0,'X值達成率',bold=True,bg=C_RATE_BG,align='left')
-        sc(ri_xr,1,'',bg=C_RATE_BG)
-        sc(ri_xr,2,rate_str(x_signed,x_goal),bold=True,bg=C_RATE_BG)
-        sc(ri_xr,3,rate_str(x_exp,x_goal) if x_exp else '-',bg=C_RATE_BG)
-        sc(ri_xr,4,rate_str(x_subtot,x_goal),bold=True,bg=C_RATE_BG)
-        for ci in [5,6]: sc(ri_xr,ci,'',bg=C_RATE_BG)
-
-        # 支出標頭
-        ri_eh = INC_R
-        sc(ri_eh,0,'費用項目',bold=True,bg=C_RED,color=C_WHITE,align='left')
-        sc(ri_eh,1,'年度預算(1)',bold=True,bg=C_RED,color=C_WHITE)
-        sc(ri_eh,2,'實際報支',bold=True,bg=C_RED,color=C_WHITE)
-        sc(ri_eh,3,'已申請未銷核',bold=True,bg=C_RED,color=C_WHITE)
-        sc(ri_eh,4,'小計(2)',bold=True,bg=C_RED,color=C_WHITE)
-        sc(ri_eh,5,'差異=(2)-(1)',bold=True,bg=C_RED,color=C_WHITE)
-        sc(ri_eh,6,'年度預估',bold=True,bg=C_RED,color=C_WHITE)
-
-        # 支出資料行（年度預估 = 小計與年度預算取大者）
-        exp_est = 0
-        for i, item in enumerate(exp_rows):
-            d = dept_rev_d.get(item, {})
-            actual = d.get('amt', 0)
-            uncl = dept_uncl_d.get(item, 0)
-            goal = dept_goals_d.get(item, 0)
-            subtot = actual + uncl
-            ri = ri_eh + 1 + i
-            sc(ri,0,item,bg=C_EXP_LIGHT,align='left')
-            sc(ri,1,fmtv(goal),bg=C_EXP_LIGHT,align='right')
-            sc(ri,2,fmtv(actual),bg=C_EXP_LIGHT,align='right')
-            sc(ri,3,fmtv(uncl) if uncl else '-',bg=C_EXP_LIGHT,align='right')
-            sc(ri,4,fmtv(subtot),bg=C_EXP_LIGHT,align='right')
-            sc(ri,5,diff_str(subtot,goal),bg=C_EXP_LIGHT,align='right')
-            sc(ri,6,fmtv(annual_estimate(item,subtot,goal)),bg=C_EXP_LIGHT,align='right')
-            exp_est += annual_estimate(item, subtot, goal)
-
-        # 支出合計
-        ri_et = ri_eh + 1 + len(exp_rows)
-        sc(ri_et,0,'其他民間收入支出',bold=True,bg=C_EXP_TOTAL,align='left')
-        sc(ri_et,1,fmtv(exp_goal),bold=True,bg=C_EXP_TOTAL,align='right')
-        sc(ri_et,2,fmtv(exp_actual),bold=True,bg=C_EXP_TOTAL,align='right')
-        sc(ri_et,3,fmtv(exp_uncl),bold=True,bg=C_EXP_TOTAL,align='right')
-        sc(ri_et,4,fmtv(exp_subtot),bold=True,bg=C_EXP_TOTAL,align='right')
-        sc(ri_et,5,diff_str(exp_subtot,exp_goal),bold=True,bg=C_EXP_TOTAL,align='right')
-        sc(ri_et,6,fmtv(exp_est),bold=True,bg=C_EXP_TOTAL,align='right')
-
-        # 業務餘絀
-        ri_net = ri_et + 1
-        sc(ri_net,0,'業務餘絀',bold=True,bg=C_NET_BG,align='left')
-        sc(ri_net,1,'-',bg=C_NET_BG); sc(ri_net,2,fmtv(net_signed),bg=C_NET_BG,align='right')
-        sc(ri_net,3,'-',bg=C_NET_BG); sc(ri_net,4,fmtv(net_val),bold=True,bg=C_NET_BG,align='right',
-           color=C_DARK_BLUE if net_val>=0 else C_RED)
-        sc(ri_net,5,'-',bg=C_NET_BG); sc(ri_net,6,fmtv(net_est),bg=C_NET_BG,align='right')
-
-        # 管理費
-        ri_mg = ri_net + 1
-        sc(ri_mg,0,'管理費(×11.5%)',bold=True,bg=C_RATE_BG,align='left')
-        sc(ri_mg,1,fmtv(round(svc_g*0.115)),bg=C_RATE_BG,align='right')
-        sc(ri_mg,2,fmtv(round(svc_signed*0.115)),bg=C_RATE_BG,align='right')
-        sc(ri_mg,3,'-',bg=C_RATE_BG); sc(ri_mg,4,fmtv(mgmt_fee),bg=C_RATE_BG,align='right')
-        sc(ri_mg,5,'-',bg=C_RATE_BG); sc(ri_mg,6,fmtv(mgmt_est),bg=C_RATE_BG,align='right')
-
-        # 財務貢獻Y值
-        ri_y = ri_mg + 1
-        C_YBG = RGBColor(0xDC,0xE6,0xF1)
-        sc(ri_y,0,'財務貢獻(Y值)',bold=True,bg=C_YBG,align='left',color=C_DARK_BLUE)
-        sc(ri_y,1,fmtv(y_goal),bold=True,bg=C_YBG,align='right',color=C_DARK_BLUE)
-        sc(ri_y,2,fmtv(y_signed),bold=True,bg=C_YBG,align='right',color=C_DARK_BLUE)
-        sc(ri_y,3,'-',bg=C_YBG); sc(ri_y,4,fmtv(y_val),bold=True,bg=C_YBG,align='right',
-           color=C_DARK_BLUE if y_val>=0 else C_RED)
-        sc(ri_y,5,diff_str(y_val,y_goal),bold=True,bg=C_YBG,align='right',
-           color=C_RED if y_val<y_goal else RGBColor(0x1A,0x7A,0x3C))
-        sc(ri_y,6,fmtv(y_est),bold=True,bg=C_YBG,align='right',
-           color=C_DARK_BLUE if y_est>=0 else C_RED)
-
-        # Y值達成率
-        ri_yr = ri_y + 1
-        sc(ri_yr,0,'Y值達成率',bold=True,bg=C_RATE_BG,align='left')
-        sc(ri_yr,1,'',bg=C_RATE_BG)
-        sc(ri_yr,2,rate_str(y_signed, y_goal),bold=True,bg=C_RATE_BG)
-        sc(ri_yr,3,'-',bg=C_RATE_BG)
-        sc(ri_yr,4,rate_str(y_val,y_goal),bold=True,bg=C_RATE_BG)
-        sc(ri_yr,5,'',bg=C_RATE_BG)
-        sc(ri_yr,6,rate_str(y_est,y_goal),bold=True,bg=C_RATE_BG)
+        slide = add_page_frame(f'{dept_label}　費用及財務貢獻（1-{thru}月）', page_no + 1)
+        draw_table(slide,
+                   ['費用項目', '年度預算(1)', '實際報支', '已申請\n未銷核', '小計(2)', '差異(2)-(1)',
+                    '達成率', '年度預估', '年度預估\n達成率'],
+                   exp_rows, 2.5, C_RED)
+        return page_no + 2
 
     # ── 各部門投影片 ─────────────────────────────────────
+    page_counter = 1
     for dept_idx, dept in enumerate(DEPARTMENTS):
         dept_num = DEPT_NAMES[dept]
-        make_dept_slide(f'{dept_num}、{dept}',
-                        cum_rev.get(dept, {}), cum_uncl.get(dept, {}),
-                        goals.get(dept, {}), dept_idx + 1)
+        page_counter = make_dept_slide(f'{dept_num}、{dept}',
+                                       cum_rev.get(dept, {}), cum_uncl.get(dept, {}),
+                                       goals.get(dept, {}), page_counter)
 
     # ── 全所合計投影片 ──────────────────────────────────
     all_rev = {}
@@ -3633,7 +3583,7 @@ def export_pptx():
         for item, v in goals.get(d, {}).items():
             all_goals[item] = all_goals.get(item,0) + v
 
-    make_dept_slide(f'七、業務部門（全所合計）', all_rev, all_uncl, all_goals, len(DEPARTMENTS)+1)
+    page_counter = make_dept_slide(f'七、業務部門（全所合計）', all_rev, all_uncl, all_goals, page_counter)
 
     # ── 合約附件投影片 ──────────────────────────────────
     contracts_by_dept = {}
@@ -3656,7 +3606,7 @@ def export_pptx():
 
         pg_bx = slide.shapes.add_textbox(Inches(12.8), Inches(7.1), Inches(0.4), Inches(0.3))
         tf_pg = pg_bx.text_frame; p_pg2 = tf_pg.paragraphs[0]; p_pg2.alignment = PP_ALIGN.RIGHT
-        run_pg = p_pg2.add_run(); run_pg.text = str(len(DEPARTMENTS)+1+append_page)
+        run_pg = p_pg2.add_run(); run_pg.text = str(page_counter + append_page - 1)
         run_pg.font.size = Pt(9); run_pg.font.color.rgb = RGBColor(0x80,0x80,0x80); run_pg.font.name = '微軟正黑體'
         append_page += 1
 
