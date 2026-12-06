@@ -557,7 +557,7 @@ def init_db():
 
 def get_db():
     if IS_PG:
-        return _PgWrapper(psycopg2.connect(_DATABASE_URL))
+        return _PgWrapper(psycopg2.connect(_DATABASE_URL, connect_timeout=10))
     con = sqlite3.connect(DB)
     con.row_factory = sqlite3.Row
     return con
