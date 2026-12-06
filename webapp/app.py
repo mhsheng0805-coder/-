@@ -2899,6 +2899,14 @@ def api_full_report():
             'is_total': item == '其他民間收入支出'
         })
 
+    # 年度預估（支出）：規則同收入
+    for row in expense:
+        if not row['is_total']:
+            row['estimate'] = row['subtotal'] if row['subtotal'] > row['goal'] else row['estimate']
+    for row in expense:
+        if row['is_total']:
+            row['estimate'] = sum(r['estimate'] for r in expense if not r['is_total'])
+
     return jsonify({'income': income, 'expense': expense,
                     'year': year, 'thru_month': thru})
 
