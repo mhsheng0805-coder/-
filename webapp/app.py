@@ -148,6 +148,12 @@ DEPT_EXPENSE_PPT = {dept: [
     '計畫衍生支出',
 ] for dept in DEPARTMENTS}
 
+def annual_estimate(item, subtotal, goal):
+    """年度預估：小計與年度預算取大者；轉回專案設備使用費為負數項目，規則相反（取小者）"""
+    if item == '轉回專案設備使用費':
+        return min(subtotal, goal)
+    return max(subtotal, goal)
+
 # ── 資料庫 ─────────────────────────────────────────────
 _SCHEMA_SQLITE = '''
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
@@ -2883,7 +2889,7 @@ def api_full_report():
     # 年度預估：小計(B) 大於年度預算(A) 時用小計，否則用年度預算；合計列為各項加總
     for row in income:
         if not row['is_total']:
-            row['estimate'] = max(row['subtotal'], row['goal'])
+            row['estimate'] = annual_estimate(row['item'], row['subtotal'], row['goal'])
     for row in income:
         if row['is_total']:
             row['estimate'] = sum(r['estimate'] for r in income if not r['is_total'])
@@ -2917,7 +2923,7 @@ def api_full_report():
     # 年度預估（支出）：規則同收入
     for row in expense:
         if not row['is_total']:
-            row['estimate'] = max(row['subtotal'], row['goal'])
+            row['estimate'] = annual_estimate(row['item'], row['subtotal'], row['goal'])
     for row in expense:
         if row['is_total']:
             row['estimate'] = sum(r['estimate'] for r in expense if not r['is_total'])
@@ -3435,8 +3441,8 @@ def export_pptx():
             sc(ri,4,fmtv(subtot),bg=C_INC_LIGHT,align='right')
             sc(ri,5,diff_str(subtot,goal),bg=C_INC_LIGHT,align='right',
                color=C_RED if subtot<goal else RGBColor(0x1A,0x7A,0x3C))
-            sc(ri,6,fmtv(max(subtot,goal)),bg=C_INC_LIGHT,align='right')
-            x_est += max(subtot, goal)
+            sc(ri,6,fmtv(annual_estimate(item,subtot,goal)),bg=C_INC_LIGHT,align='right')
+            x_est += annual_estimate(item, subtot, goal)
 
         # X值合計
         ri_x = 1 + len(inc_rows)
@@ -3483,8 +3489,8 @@ def export_pptx():
             sc(ri,3,fmtv(uncl) if uncl else '-',bg=C_EXP_LIGHT,align='right')
             sc(ri,4,fmtv(subtot),bg=C_EXP_LIGHT,align='right')
             sc(ri,5,diff_str(subtot,goal),bg=C_EXP_LIGHT,align='right')
-            sc(ri,6,fmtv(max(subtot,goal)),bg=C_EXP_LIGHT,align='right')
-            exp_est += max(subtot, goal)
+            sc(ri,6,fmtv(annual_estimate(item,subtot,goal)),bg=C_EXP_LIGHT,align='right')
+            exp_est += annual_estimate(item, subtot, goal)
 
         # 支出合計
         ri_et = ri_eh + 1 + len(exp_rows)
