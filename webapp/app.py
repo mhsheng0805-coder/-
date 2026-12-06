@@ -2874,6 +2874,14 @@ def api_full_report():
             'is_total': item == INCOME_TOTAL_ITEM
         })
 
+    # 年度預估：小計(B) 大於年度預算(A) 時用小計，否則用填報的年度預估；合計列為各項加總
+    for row in income:
+        if not row['is_total']:
+            row['estimate'] = row['subtotal'] if row['subtotal'] > row['goal'] else row['estimate']
+    for row in income:
+        if row['is_total']:
+            row['estimate'] = sum(r['estimate'] for r in income if not r['is_total'])
+
     expense = []
     for item in EXPENSE_ITEMS:
         im = rev_by_item_month.get(item, {})
