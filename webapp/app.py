@@ -154,6 +154,12 @@ def annual_estimate(item, subtotal, goal):
         return min(subtotal, goal)
     return max(subtotal, goal)
 
+# 財務貢獻(Y值) 計算用項目（依目標分析表：收入(a) 不含衍生收入、支出(b) 不含計畫衍生支出）
+# Y值 = (收入(a) － 支出(b)) － 其他民間收入 × 11.5%
+Y_INCOME_ITEMS = ['其他民間收入', '配合款-產發署案收入', '配合款-其他民間收入', '其他專案-來自民間']
+Y_EXPENSE_ITEMS = ['人事費', '業務費', '維護費', '旅運費', '材料費',
+                   '產發署案配合款', '配合款-其他民間', '其他專案-民間', '轉回專案設備使用費']
+
 # ── 資料庫 ─────────────────────────────────────────────
 _SCHEMA_SQLITE = '''
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
@@ -3394,8 +3400,26 @@ def export_pptx():
 
         svc_signed = dept_rev_d.get('其他民間收入',{}).get('amt',0)
         svc_exp    = dept_rev_d.get('其他民間收入',{}).get('exp',0)
+        svc_g      = dept_goals_d.get('其他民間收入',0)
         mgmt_fee   = round((svc_signed + svc_exp) * 0.115)
-        y_val      = x_subtot - exp_subtot - mgmt_fee
+
+        # 財務貢獻：依目標分析表，收入(a)、支出(b) 只計 Y 值項目（不含衍生收支）
+        def _amt(i):  return dept_rev_d.get(i,{}).get('amt',0)
+        def _exp(i):  return dept_rev_d.get(i,{}).get('exp',0)
+        a_signed = sum(_amt(i) for i in Y_INCOME_ITEMS)
+        a_exp    = sum(_exp(i) for i in Y_INCOME_ITEMS)
+        b_actual = sum(_amt(i) for i in Y_EXPENSE_ITEMS)
+        b_uncl   = sum(dept_uncl_d.get(i,0) for i in Y_EXPENSE_ITEMS)
+        a_est    = sum(annual_estimate(i, _amt(i)+_exp(i), dept_goals_d.get(i,0)) for i in Y_INCOME_ITEMS)
+        b_est    = sum(annual_estimate(i, _amt(i)+dept_uncl_d.get(i,0), dept_goals_d.get(i,0)) for i in Y_EXPENSE_ITEMS)
+        mgmt_est = round(annual_estimate('其他民間收入', svc_signed+svc_exp, svc_g) * 0.115)
+
+        net_signed = a_signed - b_actual
+        net_val    = (a_signed + a_exp) - (b_actual + b_uncl)
+        net_est    = a_est - b_est
+        y_signed   = net_signed - round(svc_signed * 0.115)
+        y_val      = net_val - mgmt_fee
+        y_est      = net_est - mgmt_est
         y_goal     = dept_goals_d.get('財務貢獻(Y值)', 0)
 
         # 表格結構：1行標頭 + inc_rows + 3行(X合計/達成率) + 1行支出頭 + exp_rows + 5行(合計/餘絀/管費/Y值/Y率)
@@ -3503,41 +3527,43 @@ def export_pptx():
         sc(ri_et,6,fmtv(exp_est),bold=True,bg=C_EXP_TOTAL,align='right')
 
         # 業務餘絀
-        ri_net = ri_et + 1; net_val = x_subtot - exp_subtot
+        ri_net = ri_et + 1
         sc(ri_net,0,'業務餘絀',bold=True,bg=C_NET_BG,align='left')
-        sc(ri_net,1,'-',bg=C_NET_BG); sc(ri_net,2,fmtv(x_signed-exp_actual),bg=C_NET_BG,align='right')
+        sc(ri_net,1,'-',bg=C_NET_BG); sc(ri_net,2,fmtv(net_signed),bg=C_NET_BG,align='right')
         sc(ri_net,3,'-',bg=C_NET_BG); sc(ri_net,4,fmtv(net_val),bold=True,bg=C_NET_BG,align='right',
            color=C_DARK_BLUE if net_val>=0 else C_RED)
-        sc(ri_net,5,'-',bg=C_NET_BG); sc(ri_net,6,'-',bg=C_NET_BG)
+        sc(ri_net,5,'-',bg=C_NET_BG); sc(ri_net,6,fmtv(net_est),bg=C_NET_BG,align='right')
 
         # 管理費
-        ri_mg = ri_net + 1; svc_g = dept_goals_d.get('其他民間收入',0)
+        ri_mg = ri_net + 1
         sc(ri_mg,0,'管理費(×11.5%)',bold=True,bg=C_RATE_BG,align='left')
         sc(ri_mg,1,fmtv(round(svc_g*0.115)),bg=C_RATE_BG,align='right')
         sc(ri_mg,2,fmtv(round(svc_signed*0.115)),bg=C_RATE_BG,align='right')
         sc(ri_mg,3,'-',bg=C_RATE_BG); sc(ri_mg,4,fmtv(mgmt_fee),bg=C_RATE_BG,align='right')
-        sc(ri_mg,5,'-',bg=C_RATE_BG); sc(ri_mg,6,'-',bg=C_RATE_BG)
+        sc(ri_mg,5,'-',bg=C_RATE_BG); sc(ri_mg,6,fmtv(mgmt_est),bg=C_RATE_BG,align='right')
 
         # 財務貢獻Y值
         ri_y = ri_mg + 1
         C_YBG = RGBColor(0xDC,0xE6,0xF1)
         sc(ri_y,0,'財務貢獻(Y值)',bold=True,bg=C_YBG,align='left',color=C_DARK_BLUE)
         sc(ri_y,1,fmtv(y_goal),bold=True,bg=C_YBG,align='right',color=C_DARK_BLUE)
-        sc(ri_y,2,fmtv(x_signed-exp_actual-round(svc_signed*0.115)),bold=True,bg=C_YBG,align='right',color=C_DARK_BLUE)
+        sc(ri_y,2,fmtv(y_signed),bold=True,bg=C_YBG,align='right',color=C_DARK_BLUE)
         sc(ri_y,3,'-',bg=C_YBG); sc(ri_y,4,fmtv(y_val),bold=True,bg=C_YBG,align='right',
            color=C_DARK_BLUE if y_val>=0 else C_RED)
         sc(ri_y,5,diff_str(y_val,y_goal),bold=True,bg=C_YBG,align='right',
            color=C_RED if y_val<y_goal else RGBColor(0x1A,0x7A,0x3C))
-        sc(ri_y,6,'-',bg=C_YBG)
+        sc(ri_y,6,fmtv(y_est),bold=True,bg=C_YBG,align='right',
+           color=C_DARK_BLUE if y_est>=0 else C_RED)
 
         # Y值達成率
         ri_yr = ri_y + 1
         sc(ri_yr,0,'Y值達成率',bold=True,bg=C_RATE_BG,align='left')
         sc(ri_yr,1,'',bg=C_RATE_BG)
-        sc(ri_yr,2,rate_str(x_signed-exp_actual-round(svc_signed*0.115), y_goal),bold=True,bg=C_RATE_BG)
+        sc(ri_yr,2,rate_str(y_signed, y_goal),bold=True,bg=C_RATE_BG)
         sc(ri_yr,3,'-',bg=C_RATE_BG)
         sc(ri_yr,4,rate_str(y_val,y_goal),bold=True,bg=C_RATE_BG)
-        for ci in [5,6]: sc(ri_yr,ci,'',bg=C_RATE_BG)
+        sc(ri_yr,5,'',bg=C_RATE_BG)
+        sc(ri_yr,6,rate_str(y_est,y_goal),bold=True,bg=C_RATE_BG)
 
     # ── 各部門投影片 ─────────────────────────────────────
     for dept_idx, dept in enumerate(DEPARTMENTS):

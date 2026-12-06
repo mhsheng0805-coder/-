@@ -60,6 +60,7 @@
         <th style="white-space:nowrap;">1–{{ month }}月<br>預計簽約</th>
         <th style="white-space:nowrap;">合計<br>(已+預)</th>
         <th style="white-space:nowrap;">差異<br>(合計-A)</th>
+        <th style="white-space:nowrap; background:#fff9c4;">年度預估</th>
         <th style="white-space:nowrap;">已簽約<br>達成率</th>
         <th style="white-space:nowrap;">已簽約+預計<br>達成率</th>
       </tr></thead>
@@ -83,6 +84,7 @@
                value=""></td>
           <td class="text-right income-forecast" data-item="{{ item }}">-</td>
           <td class="text-right income-diff" data-item="{{ item }}">-</td>
+          <td class="text-right income-est" data-item="{{ item }}" style="background:#fffde7;">-</td>
           <td class="text-center income-rate" data-item="{{ item }}">-</td>
           <td class="text-center income-rate-exp" data-item="{{ item }}">-</td>
         </tr>
@@ -102,11 +104,12 @@
     <table>
       <thead><tr>
         <th style="text-align:left; width:12%;">項目</th>
-        <th style="width:14%;">目標</th>
-        <th style="width:14%;">1–{{ month }}月<br>已核銷</th>
-        <th style="width:14%;">已申請<br>未核銷</th>
-        <th style="width:14%;">本月止累計</th>
-        <th style="width:10%;">達成率</th>
+        <th style="width:13%;">目標</th>
+        <th style="width:13%;">1–{{ month }}月<br>已核銷</th>
+        <th style="width:13%;">已申請<br>未核銷</th>
+        <th style="width:13%;">本月止累計</th>
+        <th style="width:13%; background:#fff9c4;">年度預估</th>
+        <th style="width:9%;">達成率</th>
       </tr></thead>
       <tbody>
         {% set exp_totals = ['其他民間收入支出'] %}
@@ -128,6 +131,7 @@
             <td class="text-right" id="total-unclaim">0</td>
             <td><input type="text" class="input-num expense-amt tbl-inp" data-item="{{ item }}"
                  readonly style="background:#ffe0e0; font-weight:bold;" value=""></td>
+            <td class="text-right expense-est" data-item="{{ item }}" style="background:#fffde7;">-</td>
             <td class="text-center expense-rate" data-item="{{ item }}">-</td>
           {% else %}
             <td><input type="text" class="input-num expense-goal tbl-inp" data-item="{{ item }}"
@@ -140,6 +144,7 @@
             <td style="text-align:center; color:#ccc;">—</td>
             {% endif %}
             <td class="text-right exp-sub" data-item="{{ item }}">—</td>
+            <td class="text-right expense-est" data-item="{{ item }}" style="background:#fffde7;">-</td>
             <td class="text-center expense-rate" data-item="{{ item }}">-</td>
           {% endif %}
         </tr>
@@ -175,7 +180,7 @@
     ⚖️ {{ month }}月 收支摘要
   </div>
   <div class="card-body">
-    <div class="stats-grid" style="grid-template-columns:repeat(5,1fr);">
+    <div class="stats-grid" style="grid-template-columns:repeat(4,1fr);">
       <div class="stat-card">
         <div class="value" id="net-income">-</div>
         <div class="label">來自民間收入合計</div>
@@ -204,6 +209,12 @@
         <div class="value" id="net-y-val" style="color:#4a235a;">-</div>
         <div class="label">財務貢獻(Y值）
           <span id="net-y-rate" style="font-size:11px; display:block; color:#888;">達成率：-</span>
+        </div>
+      </div>
+      <div class="stat-card" style="border-color:#b8860b; background:#fffde7;">
+        <div class="value" id="net-y-est" style="color:#4a235a;">-</div>
+        <div class="label">財務貢獻(Y值）年度預估
+          <span id="net-y-est-rate" style="font-size:11px; display:block; color:#888;">達成率：-</span>
         </div>
       </div>
     </div>
@@ -304,7 +315,7 @@
           </td>
         </tr></tbody>
       </table>
-      <p style="font-size:11px;color:#888;margin:4px 0 0 2px;">系統自動計算：(其他民間收入＋配合款-產發署＋其他專案-來自民間) － (人事費＋業務費＋維護費＋旅運費＋材料費＋產發署案配合款＋其他專案-民間＋轉回設備費) － 其他民間收入×11.5%</p>
+      <p style="font-size:11px;color:#888;margin:4px 0 0 2px;">系統自動計算：(其他民間收入＋配合款-產發署＋配合款-其他民間＋其他專案-來自民間) － (人事費＋業務費＋維護費＋旅運費＋材料費＋產發署案配合款＋配合款-其他民間＋其他專案-民間＋轉回設備費) － 其他民間收入×11.5%</p>
     </div>
 
     <div style="display:flex; gap:10px; justify-content:flex-end; align-items:center;">
@@ -327,10 +338,10 @@ const INCOME_TOTAL_ITEM = '來自民間收入';
 const EXPENSE_TOTAL_ITEM = '其他民間收入支出';
 const INCOME_ITEMS = {{ income_items | tojson }};
 const EXPENSE_ITEMS = {{ expense_items | tojson }};
-// Y值計算用的A、B子項目
-const A_ITEMS = ['其他民間收入','配合款-產發署案收入','其他專案-來自民間'];
+// Y值計算用的A、B子項目（依目標分析表：不含衍生收入／計畫衍生支出）
+const A_ITEMS = ['其他民間收入','配合款-產發署案收入','配合款-其他民間收入','其他專案-來自民間'];
 const B_ITEMS = ['人事費','業務費','維護費','旅運費','材料費',
-                 '產發署案配合款','其他專案-民間','轉回專案設備使用費'];
+                 '產發署案配合款','配合款-其他民間','其他專案-民間','轉回專案設備使用費'];
 const SVC_ITEMS = ['其他民間收入'];
 let _annualGoals = {};
 let _cumulData = {};
@@ -433,6 +444,36 @@ function calcAll() {
     td.textContent = goalVal !== 0 ? (cumul/goalVal*100).toFixed(1)+'%' : '-';
   });
 
+  // 年度預估 = 小計與目標取大者（轉回專案設備使用費取小者）；合計列 = 各項加總
+  const annualEst = (item, sub, goal) =>
+    item === '轉回專案設備使用費' ? Math.min(sub, goal) : Math.max(sub, goal);
+  let incEstTotal = 0;
+  document.querySelectorAll('.income-est').forEach(td => {
+    const item = td.dataset.item;
+    if (item === INCOME_TOTAL_ITEM) return;
+    const amt  = parseFmt(document.querySelector(`.income-amt[data-item="${item}"]`)?.value||0);
+    const exp  = parseFmt(document.querySelector(`.income-exp[data-item="${item}"]`)?.value||0);
+    const goal = parseFmt(document.querySelector(`.income-goal[data-item="${item}"]`)?.value||0);
+    const est = annualEst(item, amt + exp, goal);
+    incEstTotal += est;
+    td.textContent = est !== 0 ? fmt(est) : '-';
+  });
+  const incEstTd = document.querySelector(`.income-est[data-item="${INCOME_TOTAL_ITEM}"]`);
+  if (incEstTd) incEstTd.textContent = incEstTotal !== 0 ? fmt(incEstTotal) : '-';
+
+  let expEstTotal = 0;
+  document.querySelectorAll('.expense-est').forEach(td => {
+    const item = td.dataset.item;
+    if (item === EXPENSE_TOTAL_ITEM) return;
+    const sub  = parseFmt(document.querySelector(`.exp-sub[data-item="${item}"]`)?.textContent||0);
+    const goal = parseFmt(document.querySelector(`.expense-goal[data-item="${item}"]`)?.value||0);
+    const est = annualEst(item, sub, goal);
+    expEstTotal += est;
+    td.textContent = est !== 0 ? fmt(est) : '-';
+  });
+  const expEstTd = document.querySelector(`.expense-est[data-item="${EXPENSE_TOTAL_ITEM}"]`);
+  if (expEstTd) expEstTd.textContent = expEstTotal !== 0 ? fmt(expEstTotal) : '-';
+
   // 摘要
   document.getElementById('net-income').textContent  = fmt(incTotal);
   document.getElementById('net-claimed').textContent  = fmt(totalClaimed);
@@ -459,6 +500,17 @@ function calcAll() {
   const yGoal = _annualGoals['財務貢獻(Y值)'] || 0;
   const yRateEl = document.getElementById('net-y-rate');
   if (yRateEl) yRateEl.textContent = yGoal > 0 ? `達成率：${(yVal/yGoal*100).toFixed(1)}%` : '達成率：-';
+
+  // 財務貢獻 Y值（年度預估）：用各項年度預估計算
+  const estOf = sel => parseFmt(document.querySelector(sel)?.textContent||0);
+  const aEst = A_ITEMS.reduce((s,i) => s + estOf(`.income-est[data-item="${i}"]`), 0);
+  const bEst = B_ITEMS.reduce((s,i) => s + estOf(`.expense-est[data-item="${i}"]`), 0);
+  const svcEst = SVC_ITEMS.reduce((s,i) => s + estOf(`.income-est[data-item="${i}"]`), 0);
+  const yEst = aEst - bEst - Math.round(svcEst * 0.115);
+  const yEstEl = document.getElementById('net-y-est');
+  if (yEstEl) { yEstEl.textContent = fmt(yEst); yEstEl.style.color = yEst >= 0 ? '#4a235a' : '#721c24'; }
+  const yEstRateEl = document.getElementById('net-y-est-rate');
+  if (yEstRateEl) yEstRateEl.textContent = yGoal > 0 ? `達成率：${(yEst/yGoal*100).toFixed(1)}%` : '達成率：-';
 
   // 更新圖表（若已展開）
   if (_chartOpen && _currentChart) renderChart(_currentChart);

@@ -85,6 +85,7 @@
             <th style="min-width:110px;">預計達成</th>
             <th style="min-width:110px;">小計</th>
             <th style="min-width:110px;">差異</th>
+            <th style="min-width:110px;background:#fff9c4;">年度預估</th>
             <th style="min-width:75px;">達成率</th>
           </tr>
         </thead>
@@ -272,8 +273,9 @@ function renderYTD(d) {
   const incTotal = d.income.find(r => r.is_total);
   const expTotal = d.expense.find(r => r.is_total);
 
-  const A_ITEMS = ['其他民間收入','配合款-產發署案收入','其他專案-來自民間'];
-  const B_ITEMS = ['人事費','業務費','維護費','旅運費','材料費','產發署案配合款','其他專案-民間','轉回專案設備使用費'];
+  // 依目標分析表：收入(a) 不含衍生收入、支出(b) 不含計畫衍生支出
+  const A_ITEMS = ['其他民間收入','配合款-產發署案收入','配合款-其他民間收入','其他專案-來自民間'];
+  const B_ITEMS = ['人事費','業務費','維護費','旅運費','材料費','產發署案配合款','配合款-其他民間','其他專案-民間','轉回專案設備使用費'];
 
   const aSign  = d.income.filter(r => A_ITEMS.includes(r.item)).reduce((s,r)=>s+r.signed,0);
   const aExp   = d.income.filter(r => A_ITEMS.includes(r.item)).reduce((s,r)=>s+r.expected,0);
@@ -296,18 +298,24 @@ function renderYTD(d) {
       })()
     : 0;
 
+  // 年度預估的財務貢獻：用各項年度預估計算
+  const aEst    = d.income.filter(r => A_ITEMS.includes(r.item)).reduce((s,r)=>s+(r.estimate||0),0);
+  const bEst    = d.expense.filter(r => B_ITEMS.includes(r.item)).reduce((s,r)=>s+(r.estimate||0),0);
+  const mgmtEst = Math.round((svcRow?.estimate||0) * 0.115);
+  const yEst    = aEst - bEst - mgmtEst;
+
   const xGoal  = incTotal?.goal || 0;
   const xSign  = incTotal?.signed || 0;
   const xSubtotal = incTotal?.subtotal || 0;
 
   const summaryRows = [
-    { label:'來自民間收入合計(X值)', goal: xGoal, signed: xSign, expected: incTotal?.expected||0, subtotal: xSubtotal, diff: xSubtotal - xGoal, style:'background:#c6efce;font-weight:bold;' },
-    { label:'X值達成率', goal:'', signed: rateStr(xSign, xGoal), expected:'', subtotal: rateStr(xSubtotal, xGoal), diff:'', style:'background:#e8f5e9;color:#1a7a3c;' },
-    { label:'其他民間收入支出小計', goal: expTotal?.goal||0, signed: expTotal?.actual||0, expected: expTotal?.unclaimed||0, subtotal: expTotal?.subtotal||0, diff: expTotal?.diff||0, style:'background:#ffc7c7;font-weight:bold;' },
-    { label:'業務餘絀', goal: yGoal, signed: aSign - bSign, expected: aExp - bUncl, subtotal: (aSign+aExp)-(bSign+bUncl), diff:'', style:'background:#fff3cd;font-weight:bold;' },
-    { label:'管理費(×11.5%)', goal: Math.round((d.income.find(r=>r.item==='其他民間收入')?.goal||0)*0.115), signed: mgmtSign, expected: mgmtExp, subtotal: mgmtSign+mgmtExp, diff:'', style:'' },
-    { label:'財務貢獻(Y值)', goal: Math.round(yGoal), signed: ySign, expected:'', subtotal: yExp, diff: yExp - Math.round(yGoal), style:'background:#dce6f1;font-weight:bold;' },
-    { label:'Y值達成率', goal:'', signed: rateStr(ySign, Math.round(yGoal)), expected:'', subtotal: rateStr(yExp, Math.round(yGoal)), diff:'', style:'background:#e8f0fb;color:#1f4e79;' },
+    { label:'來自民間收入合計(X值)', goal: xGoal, signed: xSign, expected: incTotal?.expected||0, subtotal: xSubtotal, diff: xSubtotal - xGoal, est: incTotal?.estimate||0, style:'background:#c6efce;font-weight:bold;' },
+    { label:'X值達成率', goal:'', signed: rateStr(xSign, xGoal), expected:'', subtotal: rateStr(xSubtotal, xGoal), diff:'', est: rateStr(incTotal?.estimate||0, xGoal), style:'background:#e8f5e9;color:#1a7a3c;' },
+    { label:'其他民間收入支出小計', goal: expTotal?.goal||0, signed: expTotal?.actual||0, expected: expTotal?.unclaimed||0, subtotal: expTotal?.subtotal||0, diff: expTotal?.diff||0, est: expTotal?.estimate||0, style:'background:#ffc7c7;font-weight:bold;' },
+    { label:'業務餘絀', goal: yGoal, signed: aSign - bSign, expected: aExp - bUncl, subtotal: (aSign+aExp)-(bSign+bUncl), diff:'', est: aEst - bEst, style:'background:#fff3cd;font-weight:bold;' },
+    { label:'管理費(×11.5%)', goal: Math.round((d.income.find(r=>r.item==='其他民間收入')?.goal||0)*0.115), signed: mgmtSign, expected: mgmtExp, subtotal: mgmtSign+mgmtExp, diff:'', est: mgmtEst, style:'' },
+    { label:'財務貢獻(Y值)', goal: Math.round(yGoal), signed: ySign, expected:'', subtotal: yExp, diff: yExp - Math.round(yGoal), est: yEst, style:'background:#dce6f1;font-weight:bold;' },
+    { label:'Y值達成率', goal:'', signed: rateStr(ySign, Math.round(yGoal)), expected:'', subtotal: rateStr(yExp, Math.round(yGoal)), diff:'', est: rateStr(yEst, Math.round(yGoal)), style:'background:#e8f0fb;color:#1f4e79;' },
   ];
 
   const sBOdy = document.getElementById('ytd-summary-body');
@@ -318,8 +326,7 @@ function renderYTD(d) {
     <td class="text-right">${typeof r.expected==='number' ? fmtN(r.expected) : (r.expected||'-')}</td>
     <td class="text-right">${typeof r.subtotal==='number' ? fmtN(r.subtotal) : (r.subtotal||'-')}</td>
     <td class="text-right" style="${typeof r.diff==='number' ? diffStyle(r.diff) : ''}">${typeof r.diff==='number' ? fmtN(r.diff) : (r.diff||'-')}</td>
-    <td></td>
-    <td></td>
+    <td class="text-right" style="background:#fffde7;">${typeof r.est==='number' ? fmtN(r.est) : (r.est||'-')}</td>
     <td></td>
   </tr>`).join('');
 }
