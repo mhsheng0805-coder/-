@@ -394,7 +394,7 @@ function calcAll() {
     const ucAmt = ucInp ? parseFmt(ucInp.value) : 0;
     const sub = document.querySelector(`.exp-sub[data-item="${inp.dataset.item}"]`);
     const subVal = claimed + ucAmt;
-    if (sub) sub.textContent = subVal > 0 ? fmt(subVal) : '—';
+    if (sub) sub.textContent = subVal !== 0 ? fmt(subVal) : '—';
   });
   document.querySelectorAll('.unclaim-amt').forEach(inp => {
     totalUnclaim += parseFmt(inp.value);
@@ -430,7 +430,7 @@ function calcAll() {
     const cumul = item === EXPENSE_TOTAL_ITEM ? expTotal :
       parseFmt(document.querySelector(`.exp-sub[data-item="${item}"]`)?.textContent||0);
     const goalVal = parseFmt(document.querySelector(`.expense-goal[data-item="${item}"]`)?.value||0);
-    td.textContent = goalVal > 0 ? (cumul/goalVal*100).toFixed(1)+'%' : '-';
+    td.textContent = goalVal !== 0 ? (cumul/goalVal*100).toFixed(1)+'%' : '-';
   });
 
   // 摘要
