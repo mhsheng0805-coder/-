@@ -2874,10 +2874,10 @@ def api_full_report():
             'is_total': item == INCOME_TOTAL_ITEM
         })
 
-    # 年度預估：小計(B) 大於年度預算(A) 時用小計，否則用填報的年度預估；合計列為各項加總
+    # 年度預估：小計(B) 大於年度預算(A) 時用小計，否則用年度預算；合計列為各項加總
     for row in income:
         if not row['is_total']:
-            row['estimate'] = row['subtotal'] if row['subtotal'] > row['goal'] else row['estimate']
+            row['estimate'] = max(row['subtotal'], row['goal'])
     for row in income:
         if row['is_total']:
             row['estimate'] = sum(r['estimate'] for r in income if not r['is_total'])
@@ -2902,7 +2902,7 @@ def api_full_report():
     # 年度預估（支出）：規則同收入
     for row in expense:
         if not row['is_total']:
-            row['estimate'] = row['subtotal'] if row['subtotal'] > row['goal'] else row['estimate']
+            row['estimate'] = max(row['subtotal'], row['goal'])
     for row in expense:
         if row['is_total']:
             row['estimate'] = sum(r['estimate'] for r in expense if not r['is_total'])
@@ -3403,7 +3403,8 @@ def export_pptx():
         sc(0,5,'差異=(B)-(A)',bold=True,bg=C_INC_H,color=C_WHITE)
         sc(0,6,'年度預估',bold=True,bg=C_INC_H,color=C_WHITE)
 
-        # 收入資料行
+        # 收入資料行（年度預估 = 小計與年度預算取大者）
+        x_est = 0
         for i, item in enumerate(inc_rows):
             label = INCOME_LABEL.get(item, item)
             d = dept_rev_d.get(item, {})
@@ -3418,7 +3419,8 @@ def export_pptx():
             sc(ri,4,fmtv(subtot),bg=C_INC_LIGHT,align='right')
             sc(ri,5,diff_str(subtot,goal),bg=C_INC_LIGHT,align='right',
                color=C_RED if subtot<goal else RGBColor(0x1A,0x7A,0x3C))
-            sc(ri,6,fmtv(goal),bg=C_INC_LIGHT,align='right')
+            sc(ri,6,fmtv(max(subtot,goal)),bg=C_INC_LIGHT,align='right')
+            x_est += max(subtot, goal)
 
         # X值合計
         ri_x = 1 + len(inc_rows)
@@ -3429,7 +3431,7 @@ def export_pptx():
         sc(ri_x,4,fmtv(x_subtot),bold=True,bg=C_INC_TOTAL,align='right')
         sc(ri_x,5,diff_str(x_subtot,x_goal),bold=True,bg=C_INC_TOTAL,align='right',
            color=C_RED if x_subtot<x_goal else RGBColor(0x1A,0x7A,0x3C))
-        sc(ri_x,6,fmtv(x_goal),bold=True,bg=C_INC_TOTAL,align='right')
+        sc(ri_x,6,fmtv(x_est),bold=True,bg=C_INC_TOTAL,align='right')
 
         # X值達成率
         ri_xr = ri_x + 1
@@ -3450,7 +3452,8 @@ def export_pptx():
         sc(ri_eh,5,'差異=(2)-(1)',bold=True,bg=C_RED,color=C_WHITE)
         sc(ri_eh,6,'年度預估',bold=True,bg=C_RED,color=C_WHITE)
 
-        # 支出資料行
+        # 支出資料行（年度預估 = 小計與年度預算取大者）
+        exp_est = 0
         for i, item in enumerate(exp_rows):
             d = dept_rev_d.get(item, {})
             actual = d.get('amt', 0)
@@ -3464,7 +3467,8 @@ def export_pptx():
             sc(ri,3,fmtv(uncl) if uncl else '-',bg=C_EXP_LIGHT,align='right')
             sc(ri,4,fmtv(subtot),bg=C_EXP_LIGHT,align='right')
             sc(ri,5,diff_str(subtot,goal),bg=C_EXP_LIGHT,align='right')
-            sc(ri,6,fmtv(goal),bg=C_EXP_LIGHT,align='right')
+            sc(ri,6,fmtv(max(subtot,goal)),bg=C_EXP_LIGHT,align='right')
+            exp_est += max(subtot, goal)
 
         # 支出合計
         ri_et = ri_eh + 1 + len(exp_rows)
@@ -3474,7 +3478,7 @@ def export_pptx():
         sc(ri_et,3,fmtv(exp_uncl),bold=True,bg=C_EXP_TOTAL,align='right')
         sc(ri_et,4,fmtv(exp_subtot),bold=True,bg=C_EXP_TOTAL,align='right')
         sc(ri_et,5,diff_str(exp_subtot,exp_goal),bold=True,bg=C_EXP_TOTAL,align='right')
-        sc(ri_et,6,fmtv(exp_goal),bold=True,bg=C_EXP_TOTAL,align='right')
+        sc(ri_et,6,fmtv(exp_est),bold=True,bg=C_EXP_TOTAL,align='right')
 
         # 業務餘絀
         ri_net = ri_et + 1; net_val = x_subtot - exp_subtot
