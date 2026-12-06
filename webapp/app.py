@@ -3424,27 +3424,54 @@ def export_pptx():
         run_p.font.size = Pt(11); run_p.font.color.rgb = RGBColor(0x80, 0x80, 0x80); run_p.font.name = '微軟正黑體'
         return slide
 
+    def em_len(s):
+        """估計文字寬度（單位：字級 em）：中文 1、數字約 0.56、逗號句點 0.3"""
+        w = 0.0
+        for ch in str(s):
+            if ord(ch) > 0x2E80: w += 1.0
+            elif ch in ',.:;': w += 0.3
+            elif ch == '%': w += 0.95
+            else: w += 0.61   # 粗體數字較寬，保留餘裕
+        return w
+
+    CELL_PAD = 0.04   # 儲存格左右邊界（吋）
+
     def draw_table(slide, header, rows, label_w, hdr_bg):
-        """rows: list of (bg, [(text, align, bold, color), ...])；字級依欄寬與最長數字自動放到最大"""
+        """rows: list of (bg, [(text, align, bold, color), ...])
+        各欄寬度依內容分配（數字欄寬、百分比欄窄），字級在放得下的前提下取最大"""
         ncols = len(header)
         total_w = 13.0
-        num_w = (total_w - label_w) / (ncols - 1)
-        max_chars = max([len(str(c[0])) for _, cells in rows for c in cells[1:]] + [6])
-        # 數字約 0.58em 寬，扣掉左右邊界 0.1"
-        fit = int((num_w - 0.1) * 72 / (max_chars * 0.58))
         n = len(rows) + 1
         row_h_in = min(0.72, 6.2 / n)   # 表格最多到 6.95"，不蓋到頁碼
-        body_sz = max(10, min(20, fit, int(row_h_in * 72 * 0.6)))
-        hdr_sz = max(10, min(body_sz, 15))
+        hdr_lines = [max([em_len(t) for t in h.split('\n')] + [1]) for h in header]
+        body_em = [max([em_len(cells[ci][0]) for _, cells in rows] + [1.5]) for ci in range(ncols)]
+        labels_em = max(body_em[0], hdr_lines[0])
+
+        def need(sz):
+            hsz = min(sz, 15)
+            cols = [max(body_em[ci] * sz, hdr_lines[ci] * hsz) / 72 + 2 * CELL_PAD for ci in range(1, ncols)]
+            label_lines = -(-labels_em * sz / 72 // (label_w - 2 * CELL_PAD))
+            fits_h = label_lines * sz * 1.2 / 72 + 0.04 <= row_h_in and sz * 1.25 / 72 + 0.04 <= row_h_in
+            return cols, sum(cols) <= total_w - label_w and fits_h
+
+        body_sz = 10
+        for sz in range(24, 9, -1):
+            if need(sz)[1]:
+                body_sz = sz; break
+        hdr_sz = min(body_sz, 15)
+        cols, _ = need(body_sz)
+        extra = (total_w - label_w - sum(cols)) / len(cols)
+        cols = [c + extra for c in cols] if extra > 0 else cols
+
         tbl_h = Inches(row_h_in * n)
         table = slide.shapes.add_table(n, ncols, Inches(0.17), Inches(0.75), Inches(total_w), tbl_h).table
         table.columns[0].width = Inches(label_w)
-        for ci in range(1, ncols): table.columns[ci].width = Inches(num_w)
+        for ci in range(1, ncols): table.columns[ci].width = Inches(cols[ci - 1])
         for ri in range(n): table.rows[ri].height = int(tbl_h / n)
 
         def fill(ri, ci, txt, bold, bg, color, align, sz):
             cell = table.cell(ri, ci)
-            cell.margin_left = cell.margin_right = Inches(0.05)
+            cell.margin_left = cell.margin_right = Inches(CELL_PAD)
             cell.margin_top = cell.margin_bottom = Inches(0.02)
             cell.vertical_anchor = MSO_ANCHOR.MIDDLE
             set_cell(cell, txt, bold=bold, size=sz, bg=bg, color=color, align=align)
@@ -3585,84 +3612,85 @@ def export_pptx():
 
     page_counter = make_dept_slide(f'七、業務部門（全所合計）', all_rev, all_uncl, all_goals, page_counter)
 
-    # ── 合約附件投影片 ──────────────────────────────────
+    # ── 合約附件投影片：一個部門一頁，放不下就接續下一頁 ──────────
     contracts_by_dept = {}
     for c in contract_rows:
         contracts_by_dept.setdefault(dict(c)['dept'], []).append(dict(c))
 
-    DEPT_NUM_MAP = {d: n for n, d in enumerate(DEPARTMENTS, 1)}
     STATUS_ORDER = ['已簽約','簽約中/用印中','預計簽約','洽談中','停止']
-    append_page = 1
-    depts_per_slide = 3
-    dept_chunks = [DEPARTMENTS[i:i+depts_per_slide] for i in range(0, len(DEPARTMENTS), depts_per_slide)]
+    STATUS_BG = {
+        '已簽約': RGBColor(0xC6,0xEF,0xCE), '簽約中/用印中': RGBColor(0xD0,0xE4,0xFF),
+        '預計簽約': RGBColor(0xFF,0xEB,0x9C), '洽談中': C_WHITE, '停止': RGBColor(0xF2,0xDC,0xDB),
+    }
+    CT_SZ    = 14                     # 附件表格字級
+    CT_HDR   = ['編號', '洽談廠商/客戶', '計畫名稱', '負責組別', '狀況', '日期', '金額(元)']
+    CT_W     = [0.6, 2.9, 3.85, 1.3, 1.65, 1.25, 1.45]   # 合計 13.0"
+    CT_ALIGN = ['center', 'left', 'left', 'center', 'center', 'center', 'right']
+    CT_TOP, CT_BOTTOM = 0.75, 6.95    # 表格可用範圍（吋），不蓋到頁碼
+    line_h = CT_SZ * 1.2 / 72
 
-    for chunk_idx, chunk in enumerate(dept_chunks):
-        slide = prs.slides.add_slide(blank_layout)
-        title_tx = slide.shapes.add_textbox(Inches(0.2), Inches(0.05), Inches(10.0), Inches(0.4))
-        tf_t = title_tx.text_frame; p_t = tf_t.paragraphs[0]
-        run_t = p_t.add_run()
-        run_t.text = f'附件、來自民間業務簽約狀況({append_page}/{len(dept_chunks)})'
-        run_t.font.size = Pt(12); run_t.font.bold = True; run_t.font.color.rgb = C_DARK_BLUE; run_t.font.name = '微軟正黑體'
+    def ct_row_h(cells):
+        lines = 1
+        for txt, w in zip(cells, CT_W):
+            cap = (w - 2 * CELL_PAD) * 72 / CT_SZ        # 一行可放幾個 em
+            lines = max(lines, -(-em_len(txt) // cap) if txt else 1)
+        return lines * line_h + 0.08
 
-        pg_bx = slide.shapes.add_textbox(Inches(12.8), Inches(7.1), Inches(0.4), Inches(0.3))
-        tf_pg = pg_bx.text_frame; p_pg2 = tf_pg.paragraphs[0]; p_pg2.alignment = PP_ALIGN.RIGHT
-        run_pg = p_pg2.add_run(); run_pg.text = str(page_counter + append_page - 1)
-        run_pg.font.size = Pt(9); run_pg.font.color.rgb = RGBColor(0x80,0x80,0x80); run_pg.font.name = '微軟正黑體'
-        append_page += 1
+    def ct_cells(i, c):
+        status = c.get('status', '') or ''
+        if status == '預計簽約':
+            date, amt = c.get('expected_date', '') or '', c.get('expected_amount') or 0
+        elif status in ('已簽約', '簽約中/用印中'):
+            date, amt = c.get('sign_date', '') or '', c.get('amount') or 0
+        else:
+            date, amt = '', 0
+        return [str(i), c.get('client', '') or '', c.get('project_name', '') or '',
+                c.get('group_name', '') or '', status, date, f'{amt:,.0f}' if amt else '']
 
-        y_pos = Inches(0.5)
-        for dept in chunk:
-            dept_contracts = sorted(contracts_by_dept.get(dept, []),
-                                    key=lambda c: STATUS_ORDER.index(c.get('status','洽談中')) if c.get('status') in STATUS_ORDER else 99)
-            if not dept_contracts:
-                continue
-            dept_num_str = DEPT_NAMES.get(dept, '')
+    # 先把每個部門的列切成數頁
+    ct_pages = []   # (dept, [rows], part_no)
+    for dept in DEPARTMENTS:
+        dept_contracts = sorted(contracts_by_dept.get(dept, []),
+                                key=lambda c: STATUS_ORDER.index(c.get('status')) if c.get('status') in STATUS_ORDER else 99)
+        if not dept_contracts:
+            continue
+        hdr_h = line_h + 0.1
+        rows_all = [ct_cells(i, c) for i, c in enumerate(dept_contracts, 1)]
+        page_rows, used, parts = [], hdr_h, []
+        for cells in rows_all:
+            h = ct_row_h(cells)
+            if page_rows and used + h > CT_BOTTOM - CT_TOP:
+                parts.append(page_rows); page_rows, used = [], hdr_h
+            page_rows.append((cells, h)); used += h
+        parts.append(page_rows)
+        for pi, part in enumerate(parts, 1):
+            ct_pages.append((dept, part, pi, len(parts)))
 
-            # 部門小標題
-            lbl_bx = slide.shapes.add_textbox(Inches(0.2), y_pos, Inches(4.0), Inches(0.3))
-            tf_l = lbl_bx.text_frame; p_l = tf_l.paragraphs[0]
-            run_l = p_l.add_run(); run_l.text = f'({dept_num_str}){dept}'
-            run_l.font.size = Pt(11); run_l.font.bold = True; run_l.font.color.rgb = C_DARK_BLUE; run_l.font.name = '微軟正黑體'
-            y_pos += Inches(0.32)
+    for dept, part, pi, pn in ct_pages:
+        suffix = f'（{pi}/{pn}）' if pn > 1 else ''
+        slide = add_page_frame(f'附件、來自民間業務簽約狀況－({DEPT_NAMES.get(dept, "")}){dept}{suffix}', page_counter)
+        page_counter += 1
+        hdr_h = line_h + 0.1
+        tbl_h = hdr_h + sum(h for _, h in part)
+        ct = slide.shapes.add_table(1 + len(part), len(CT_HDR), Inches(0.17), Inches(CT_TOP),
+                                    Inches(sum(CT_W)), Inches(tbl_h)).table
+        for ci, w in enumerate(CT_W): ct.columns[ci].width = Inches(w)
+        ct.rows[0].height = Inches(hdr_h)
 
-            # 合約表
-            tbl_cols = 5
-            n_rows = 1 + len(dept_contracts)
-            tbl_h2 = Inches(0.22 * n_rows + 0.1)
-            ct = slide.shapes.add_table(n_rows, tbl_cols, Inches(0.2), y_pos, Inches(13.0), tbl_h2).table
-            cww = [Inches(0.5), Inches(3.5), Inches(3.5), Inches(1.5), Inches(4.0)]
-            for ci2, w2 in enumerate(cww): ct.columns[ci2].width = w2
+        def ct_fill(ri, ci, txt, bold, bg, color, align):
+            cell = ct.cell(ri, ci)
+            cell.margin_left = cell.margin_right = Inches(CELL_PAD)
+            cell.margin_top = cell.margin_bottom = Inches(0.03)
+            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            set_cell(cell, txt, bold=bold, size=CT_SZ, bg=bg, color=color, align=align)
 
-            for ci2, hdr_txt in enumerate(['編號','洽談廠商/客戶','計畫名稱','負責組別','狀況']):
-                set_cell(ct.cell(0,ci2), hdr_txt, bold=True, size=8, bg=C_DARK_BLUE, color=C_WHITE)
-
-            for ri2, c in enumerate(dept_contracts, 1):
-                status = c.get('status','')
-                status_bg = {
-                    '已簽約': RGBColor(0xC6,0xEF,0xCE),
-                    '簽約中/用印中': RGBColor(0xD0,0xE4,0xFF),
-                    '預計簽約': RGBColor(0xFF,0xEB,0x9C),
-                    '洽談中': C_WHITE, '停止': RGBColor(0xF2,0xDC,0xDB),
-                }.get(status, C_WHITE)
-
-                sign_info = ''
-                if status in ('已簽約','簽約中/用印中') and c.get('sign_date'):
-                    amt = f'{c["amount"]:,.0f}' if c.get('amount') else ''
-                    sign_info = f'■{status}  日期:{c["sign_date"]}  金額:{amt}元'
-                elif status == '預計簽約':
-                    amt = f'{c["expected_amount"]:,.0f}' if c.get('expected_amount') else ''
-                    sign_info = f'■預計簽約  預計日期:{c.get("expected_date","")}'
-                    if amt: sign_info += f'  金額:{amt}元'
-                else:
-                    sign_info = f'■{status}'
-
-                set_cell(ct.cell(ri2,0), str(ri2), size=8, bg=status_bg, align='center')
-                set_cell(ct.cell(ri2,1), c.get('client',''), size=8, bg=status_bg, align='left')
-                set_cell(ct.cell(ri2,2), c.get('project_name',''), size=8, bg=status_bg, align='left')
-                set_cell(ct.cell(ri2,3), c.get('group_name',''), size=8, bg=status_bg, align='center')
-                set_cell(ct.cell(ri2,4), sign_info, size=8, bg=status_bg, align='left')
-
-            y_pos += tbl_h2 + Inches(0.12)
+        for ci, h in enumerate(CT_HDR):
+            ct_fill(0, ci, h, True, C_DARK_BLUE, C_WHITE, 'center')
+        for ri, (cells, h) in enumerate(part, 1):
+            ct.rows[ri].height = Inches(h)
+            bg = STATUS_BG.get(cells[4], C_WHITE)
+            for ci, txt in enumerate(cells):
+                ct_fill(ri, ci, txt, False, bg, None, CT_ALIGN[ci])
 
     output = io.BytesIO()
     prs.save(output); output.seek(0)
