@@ -95,6 +95,30 @@
     </div>
   </div>
 
+  <!-- 各部門財務貢獻 -->
+  <div class="card" style="margin-bottom:14px;">
+    <div class="card-header" style="background:linear-gradient(135deg,#4a235a,#7d3c98);">
+      🏢 各部門財務貢獻(Y值)
+    </div>
+    <div class="card-body" style="overflow-x:auto;padding:10px;">
+      <table id="ytd-dept-y-table" style="min-width:600px;">
+        <thead>
+          <tr>
+            <th style="text-align:left;min-width:100px;">部門</th>
+            <th style="min-width:110px;">Y值目標</th>
+            <th style="min-width:110px;">已達成</th>
+            <th style="min-width:75px;">已達成<br>達成率</th>
+            <th style="min-width:110px;">已達成+預計</th>
+            <th style="min-width:75px;">已達成+預計<br>達成率</th>
+            <th style="min-width:110px;background:#fff9c4;">年度預估</th>
+            <th style="min-width:75px;background:#fff9c4;">年度預估<br>達成率</th>
+          </tr>
+        </thead>
+        <tbody id="ytd-dept-y-body"></tbody>
+      </table>
+    </div>
+  </div>
+
 </div><!-- /section-ytd -->
 
 <!-- ══ 逐月彙整（原有） ══ -->
@@ -330,6 +354,23 @@ function renderYTD(d) {
     <td class="text-right">${typeof r.subtotal==='number' ? fmtN(r.subtotal) : (r.subtotal||'-')}</td>
     <td class="text-right" style="${typeof r.diff==='number' ? diffStyle(r.diff) : ''}">${typeof r.diff==='number' ? fmtN(r.diff) : (r.diff||'-')}</td>
     <td class="text-right" style="background:#fffde7;">${typeof r.est==='number' ? fmtN(r.est) : (r.est||'-')}</td>
+  </tr>`).join('');
+
+  // 各部門財務貢獻：每部門各自用年度預估規則計算；合計列 = 各部門加總
+  const deptY = d.dept_y || [];
+  const sumY = k => deptY.reduce((s,r)=>s+(r[k]||0),0);
+  const yRows = deptY.concat([{ dept:'合計', y_goal: sumY('y_goal'), y_signed: sumY('y_signed'),
+                                y_subtotal: sumY('y_subtotal'), y_est: sumY('y_est'), is_total: true }]);
+  const negStyle = v => v < 0 ? 'color:#c0392b;' : '';
+  document.getElementById('ytd-dept-y-body').innerHTML = yRows.map(r => `<tr style="${r.is_total ? 'background:#dce6f1;font-weight:bold;' : ''}">
+    <td>${r.dept}</td>
+    <td class="text-right">${fmtN(r.y_goal)}</td>
+    <td class="text-right" style="${negStyle(r.y_signed)}">${fmtN(r.y_signed)}</td>
+    <td class="text-center">${rateStr(r.y_signed, r.y_goal)}</td>
+    <td class="text-right" style="${negStyle(r.y_subtotal)}">${fmtN(r.y_subtotal)}</td>
+    <td class="text-center">${rateStr(r.y_subtotal, r.y_goal)}</td>
+    <td class="text-right" style="background:#fffde7;${negStyle(r.y_est)}">${fmtN(r.y_est)}</td>
+    <td class="text-center" style="background:#fffde7;">${rateStr(r.y_est, r.y_goal)}</td>
   </tr>`).join('');
 }
 

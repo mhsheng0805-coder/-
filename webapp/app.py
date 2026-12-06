@@ -2874,7 +2874,44 @@ def api_full_report():
         if exp_item:
             ucl_by_exp_month.setdefault(exp_item, {})[r['month']] = \
                 ucl_by_exp_month.get(exp_item, {}).get(r['month'], 0) + (r['amt'] or 0)
+
+    # 各部門財務貢獻（每月存的是累計數，讀截止月份那一筆）
+    d_rev = {}
+    for r in con.execute(
+            f'SELECT dept, item, amount, expected_amount FROM revenue WHERE year={ph} AND month={ph}',
+            (year, thru)).fetchall():
+        d_rev.setdefault(r['dept'], {})[r['item']] = (r['amount'] or 0, r['expected_amount'] or 0)
+    d_ucl = {}
+    for r in con.execute(
+            f'SELECT dept, item, amount FROM unclaimed WHERE year={ph} AND month={ph}',
+            (year, thru)).fetchall():
+        exp_item = UNCL_MAP.get(r['item'])
+        if exp_item:
+            d_ucl.setdefault(r['dept'], {})[exp_item] = d_ucl.get(r['dept'], {}).get(exp_item, 0) + (r['amount'] or 0)
+    d_goal = {}
+    for r in con.execute(f'SELECT dept, item, goal FROM annual_goals WHERE year={ph}', (year,)).fetchall():
+        d_goal.setdefault(r['dept'], {})[r['item']] = r['goal'] or 0
     con.close()
+
+    dept_y = []
+    for dept in DEPARTMENTS:
+        rv, uc, gl = d_rev.get(dept, {}), d_ucl.get(dept, {}), d_goal.get(dept, {})
+        amt = lambda i: rv.get(i, (0, 0))[0]
+        exp = lambda i: rv.get(i, (0, 0))[1]
+        a_amt = sum(amt(i) for i in Y_INCOME_ITEMS)
+        a_sub = sum(amt(i) + exp(i) for i in Y_INCOME_ITEMS)
+        b_amt = sum(amt(i) for i in Y_EXPENSE_ITEMS)
+        b_sub = sum(amt(i) + uc.get(i, 0) for i in Y_EXPENSE_ITEMS)
+        a_est = sum(annual_estimate(i, amt(i) + exp(i), gl.get(i, 0)) for i in Y_INCOME_ITEMS)
+        b_est = sum(annual_estimate(i, amt(i) + uc.get(i, 0), gl.get(i, 0)) for i in Y_EXPENSE_ITEMS)
+        svc = '其他民間收入'
+        dept_y.append({
+            'dept': dept,
+            'y_goal': gl.get('財務貢獻(Y值)', 0),
+            'y_signed': a_amt - b_amt - round(amt(svc) * 0.115),
+            'y_subtotal': a_sub - b_sub - round((amt(svc) + exp(svc)) * 0.115),
+            'y_est': a_est - b_est - round(annual_estimate(svc, amt(svc) + exp(svc), gl.get(svc, 0)) * 0.115),
+        })
 
     INCOME_LABELS = {'其他民間收入': '其他民間收入(試驗/技術/訓練/其他)'}
 
@@ -2945,7 +2982,7 @@ def api_full_report():
         if row['is_total']:
             row['estimate'] = sum(r['estimate'] for r in expense if not r['is_total'])
 
-    return jsonify({'income': income, 'expense': expense,
+    return jsonify({'income': income, 'expense': expense, 'dept_y': dept_y,
                     'year': year, 'thru_month': thru})
 
 @app.template_filter('enumerate')
