@@ -1793,19 +1793,30 @@ def export_dept_excel(dept, month):
             exp_total_actual = actual + uncl; exp_total_budget = budget
         ri += 1
 
-    # 摘要區塊
-    svc_income    = rev_map.get('其他民間收入', {}).get('actual', 0)
-    biz_surplus_a = inc_total_actual - exp_total_actual
-    mgmt_fee_a    = svc_income * 0.115
-    y_val_a       = biz_surplus_a - mgmt_fee_a
-    y_goal        = goal_map.get('財務貢獻Y值', 0)
-    biz_budget    = inc_total_budget - exp_total_budget
-    mgmt_budget   = goal_map.get('管理費', svc_income * 0.115 if not goal_map.get('管理費') else 0)
+    # 摘要區塊：依目標分析表，收入(a)、支出(b) 只計 Y 值項目（不含衍生收支）
+    def _r(i, k): return rev_map.get(i, {}).get(k, 0)
+    a_actual = sum(_r(i, 'actual') for i in Y_INCOME_ITEMS)
+    a_exp    = sum(_r(i, 'exp') for i in Y_INCOME_ITEMS)
+    b_actual = sum(_r(i, 'actual') for i in Y_EXPENSE_ITEMS)
+    b_uncl   = sum(exp_ucl.get(i, 0) for i in Y_EXPENSE_ITEMS)
+    svc_actual = _r('其他民間收入', 'actual')
+    svc_exp    = _r('其他民間收入', 'exp')
+
+    biz_budget   = sum(goal_map.get(i, 0) for i in Y_INCOME_ITEMS) - sum(goal_map.get(i, 0) for i in Y_EXPENSE_ITEMS)
+    biz_actual   = a_actual - b_actual
+    biz_exp      = a_exp - b_uncl
+    mgmt_budget  = round(goal_map.get('其他民間收入', 0) * 0.115)
+    mgmt_actual  = round(svc_actual * 0.115)
+    mgmt_exp     = round((svc_actual + svc_exp) * 0.115) - mgmt_actual
+    y_goal       = goal_map.get('財務貢獻(Y值)', 0)
+    y_actual     = biz_actual - mgmt_actual
+    y_exp        = biz_exp - mgmt_exp
+    y_val_a      = y_actual + y_exp
 
     summary_rows = [
-        ('業務餘絀',    biz_budget,  biz_surplus_a, 0),
-        ('管理費',      mgmt_budget, mgmt_fee_a,    0),
-        ('財務貢獻Y值', y_goal,      y_val_a,       0),
+        ('業務餘絀',    biz_budget,  biz_actual,  biz_exp),
+        ('管理費',      mgmt_budget, mgmt_actual, mgmt_exp),
+        ('財務貢獻Y值', y_goal,      y_actual,    y_exp),
     ]
     for i, (label, budget, actual, exp) in enumerate(summary_rows):
         is_y = (label == '財務貢獻Y值')
