@@ -1763,12 +1763,18 @@ def export_dept_excel(dept, month):
 
     # 支出區塊（C、D欄加斜線填色）
     exp_total_actual = 0; exp_total_budget = 0
+    sum_actual = 0; sum_uncl = 0
     for item in EXPENSE_ITEMS:
         label    = EXPENSE_LABELS.get(item, item)
         budget   = goal_map.get(item, 0)
         actual   = rev_map.get(item, {}).get('actual', 0)
         uncl     = exp_ucl.get(item, 0)
         is_total = (item == '其他民間收入支出')
+        if is_total:
+            # 已存的合計數已含未核銷，改由各項加總
+            actual, uncl = sum_actual, sum_uncl
+        else:
+            sum_actual += actual; sum_uncl += uncl
         fill     = TOT_FILL if is_total else EXP_FILL
         write_row(ri, label, budget, actual, uncl, fill, bold=is_total, exp_diag=(not is_total))
         if is_total:
@@ -2899,6 +2905,15 @@ def api_full_report():
             'is_total': item == '其他民間收入支出'
         })
 
+    # 支出合計列：已存的合計數已含未核銷，改由各項加總拆出實際報支／已申請未核銷
+    exp_items = [r for r in expense if not r['is_total']]
+    for row in expense:
+        if row['is_total']:
+            row['actual'] = sum(r['actual'] for r in exp_items)
+            row['unclaimed'] = sum(r['unclaimed'] for r in exp_items)
+            row['subtotal'] = row['actual'] + row['unclaimed']
+            row['diff'] = row['subtotal'] - row['goal']
+
     # 年度預估（支出）：規則同收入
     for row in expense:
         if not row['is_total']:
@@ -3365,7 +3380,8 @@ def export_pptx():
         x_goal    = dept_goals_d.get(INCOME_TOTAL_ITEM,0) or sum(dept_goals_d.get(i,0) for i in inc_rows)
         x_subtot  = x_signed + x_exp
 
-        exp_actual = dept_rev_d.get('其他民間收入支出',{}).get('amt',0) or sum(dept_rev_d.get(i,{}).get('amt',0) for i in exp_rows)
+        # 已存的合計數已含未核銷，實際報支改由各項加總
+        exp_actual = sum(dept_rev_d.get(i,{}).get('amt',0) for i in exp_rows)
         exp_uncl   = sum(dept_uncl_d.get(i,0) for i in exp_rows)
         exp_goal   = dept_goals_d.get('其他民間收入支出',0) or sum(dept_goals_d.get(i,0) for i in exp_rows)
         exp_subtot = exp_actual + exp_uncl
