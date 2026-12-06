@@ -60,9 +60,10 @@
         <th style="white-space:nowrap;">1–{{ month }}月<br>預計簽約</th>
         <th style="white-space:nowrap;">合計<br>(已+預)</th>
         <th style="white-space:nowrap;">差異<br>(合計-A)</th>
-        <th style="white-space:nowrap; background:#fff9c4;">年度預估</th>
         <th style="white-space:nowrap;">已簽約<br>達成率</th>
         <th style="white-space:nowrap;">已簽約+預計<br>達成率</th>
+        <th style="white-space:nowrap; background:#fff9c4;">年度預估</th>
+        <th style="white-space:nowrap; background:#fff9c4;">年度預估<br>達成率</th>
       </tr></thead>
       <tbody>
         {% set income_totals = ['來自民間收入'] %}
@@ -84,9 +85,10 @@
                value=""></td>
           <td class="text-right income-forecast" data-item="{{ item }}">-</td>
           <td class="text-right income-diff" data-item="{{ item }}">-</td>
-          <td class="text-right income-est" data-item="{{ item }}" style="background:#fffde7;">-</td>
           <td class="text-center income-rate" data-item="{{ item }}">-</td>
           <td class="text-center income-rate-exp" data-item="{{ item }}">-</td>
+          <td class="text-right income-est" data-item="{{ item }}" style="background:#fffde7;">-</td>
+          <td class="text-center income-est-rate" data-item="{{ item }}" style="background:#fffde7;">-</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -108,8 +110,9 @@
         <th style="width:13%;">1–{{ month }}月<br>已核銷</th>
         <th style="width:13%;">已申請<br>未核銷</th>
         <th style="width:13%;">本月止累計</th>
-        <th style="width:13%; background:#fff9c4;">年度預估</th>
         <th style="width:9%;">達成率</th>
+        <th style="width:13%; background:#fff9c4;">年度預估</th>
+        <th style="width:9%; background:#fff9c4;">年度預估<br>達成率</th>
       </tr></thead>
       <tbody>
         {% set exp_totals = ['其他民間收入支出'] %}
@@ -131,8 +134,9 @@
             <td class="text-right" id="total-unclaim">0</td>
             <td><input type="text" class="input-num expense-amt tbl-inp" data-item="{{ item }}"
                  readonly style="background:#ffe0e0; font-weight:bold;" value=""></td>
-            <td class="text-right expense-est" data-item="{{ item }}" style="background:#fffde7;">-</td>
             <td class="text-center expense-rate" data-item="{{ item }}">-</td>
+            <td class="text-right expense-est" data-item="{{ item }}" style="background:#fffde7;">-</td>
+            <td class="text-center expense-est-rate" data-item="{{ item }}" style="background:#fffde7;">-</td>
           {% else %}
             <td><input type="text" class="input-num expense-goal tbl-inp" data-item="{{ item }}"
                  readonly style="background:#f0f8ff; color:#1a5276;" value=""></td>
@@ -144,8 +148,9 @@
             <td style="text-align:center; color:#ccc;">—</td>
             {% endif %}
             <td class="text-right exp-sub" data-item="{{ item }}">—</td>
-            <td class="text-right expense-est" data-item="{{ item }}" style="background:#fffde7;">-</td>
             <td class="text-center expense-rate" data-item="{{ item }}">-</td>
+            <td class="text-right expense-est" data-item="{{ item }}" style="background:#fffde7;">-</td>
+            <td class="text-center expense-est-rate" data-item="{{ item }}" style="background:#fffde7;">-</td>
           {% endif %}
         </tr>
         {% endfor %}
@@ -473,6 +478,18 @@ function calcAll() {
   });
   const expEstTd = document.querySelector(`.expense-est[data-item="${EXPENSE_TOTAL_ITEM}"]`);
   if (expEstTd) expEstTd.textContent = expEstTotal !== 0 ? fmt(expEstTotal) : '-';
+
+  // 年度預估達成率 = 年度預估 / 目標
+  const fillEstRate = (rateSel, estSel, goalSel) => {
+    document.querySelectorAll(rateSel).forEach(td => {
+      const item = td.dataset.item;
+      const est  = parseFmt(document.querySelector(`${estSel}[data-item="${item}"]`)?.textContent||0);
+      const goal = parseFmt(document.querySelector(`${goalSel}[data-item="${item}"]`)?.value||0);
+      td.textContent = goal !== 0 ? (est/goal*100).toFixed(1)+'%' : '-';
+    });
+  };
+  fillEstRate('.income-est-rate', '.income-est', '.income-goal');
+  fillEstRate('.expense-est-rate', '.expense-est', '.expense-goal');
 
   // 摘要
   document.getElementById('net-income').textContent  = fmt(incTotal);
