@@ -315,12 +315,18 @@
         <tbody><tr style="background:#f9f0ff;">
           <td style="padding:6px 10px; border:1px solid #ddd; font-size:13px; font-weight:bold;">財務貢獻(Y值）目標</td>
           <td style="padding:4px 8px; border:1px solid #ddd;">
-            <input type="text" id="gm-y-input" class="input-num" readonly
-              style="width:100%;text-align:right;border:1px solid #ccc;padding:4px 6px;border-radius:4px;background:#f0f8ff;color:#1a5276;" value="">
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input type="text" id="gm-y-input" class="input-num"
+                oninput="fmtOnInput(this); _yManual = true; gmShowYMode(); scheduleGoalsSave()" onblur="fmtOnBlur(this)"
+                style="flex:1;text-align:right;border:1px solid #6f42c1;padding:4px 6px;border-radius:4px;background:#fff;color:#1a5276;" value="">
+              <button type="button" class="btn btn-sm" onclick="gmResetY()" title="改回依公式自動計算"
+                style="background:#e8d5f5;color:#6f42c1;white-space:nowrap;">↺ 依公式重算</button>
+            </div>
+            <div id="gm-y-mode" style="font-size:11px;color:#888;margin-top:3px;"></div>
           </td>
         </tr></tbody>
       </table>
-      <p style="font-size:11px;color:#888;margin:4px 0 0 2px;">系統自動計算：(其他民間收入＋配合款-產發署＋配合款-其他民間＋其他專案-來自民間) － (人事費＋業務費＋維護費＋旅運費＋材料費＋產發署案配合款＋配合款-其他民間＋其他專案-民間＋轉回設備費) － 其他民間收入×11.5%</p>
+      <p style="font-size:11px;color:#888;margin:4px 0 0 2px;">可直接輸入目標值；未手動輸入時，系統自動計算：(其他民間收入＋配合款-產發署＋配合款-其他民間＋其他專案-來自民間) － (人事費＋業務費＋維護費＋旅運費＋材料費＋產發署案配合款＋配合款-其他民間＋其他專案-民間＋轉回設備費) － 其他民間收入×11.5%</p>
     </div>
 
     <div style="display:flex; gap:10px; justify-content:flex-end; align-items:center;">
@@ -612,8 +618,14 @@ function openGoalsModal() {
       INCOME_ITEMS.map(i => mkRow(i, i===INCOME_TOTAL_ITEM, 'fmtOnInput(this);gmCalcIncome();scheduleGoalsSave()')).join('');
     document.getElementById('gm-expense-rows').innerHTML =
       EXPENSE_ITEMS.map(i => mkRow(i, i===EXPENSE_TOTAL_ITEM, 'fmtOnInput(this);gmCalcExpense();scheduleGoalsSave()')).join('');
-    // Y值目標（自動計算，延遲確保 DOM 渲染完成）
-    setTimeout(gmCalcY, 0);
+    // Y值目標：已存的值和公式算出來的不同 → 視為手動輸入，保留；否則自動計算（延遲確保 DOM 渲染完成）
+    setTimeout(() => {
+      const savedY = Math.round(goals['財務貢獻(Y值)'] || 0);
+      _yManual = savedY !== 0 && savedY !== Math.round(gmFormulaY());
+      if (_yManual) document.getElementById('gm-y-input').value = savedY.toLocaleString('zh-TW');
+      else gmCalcY();
+      gmShowYMode();
+    }, 0);
     // Enter 跳下一行
     const gmInputs = Array.from(document.querySelectorAll('.gm-input:not([readonly]), #gm-y-input'));
     gmInputs.forEach((inp, idx) => {
@@ -655,13 +667,30 @@ function gmCalcExpense() {
   gmCalcY();
 }
 
-function gmCalcY() {
+// Y值目標：_yManual = true 表示使用者手動輸入，其他目標變動時不覆蓋
+let _yManual = false;
+function gmFormulaY() {
   const aTotal = A_ITEMS.reduce((s,i) => s + parseFmt(document.querySelector(`#gm-income-rows .gm-input[data-item="${i}"]`)?.value||0), 0);
   const bTotal = B_ITEMS.reduce((s,i) => s + parseFmt(document.querySelector(`#gm-expense-rows .gm-input[data-item="${i}"]`)?.value||0), 0);
   const svc = SVC_ITEMS.reduce((s,i) => s + parseFmt(document.querySelector(`#gm-income-rows .gm-input[data-item="${i}"]`)?.value||0), 0);
-  const yVal = (aTotal - bTotal) - svc * 0.115;
+  return (aTotal - bTotal) - svc * 0.115;
+}
+function gmCalcY() {
+  if (_yManual) { gmShowYMode(); return; }
   const yInp = document.getElementById('gm-y-input');
-  if (yInp) yInp.value = Math.round(yVal).toLocaleString('zh-TW');
+  if (yInp) yInp.value = Math.round(gmFormulaY()).toLocaleString('zh-TW');
+}
+function gmResetY() {
+  _yManual = false;
+  gmCalcY();
+  gmShowYMode();
+  scheduleGoalsSave();
+}
+function gmShowYMode() {
+  const el = document.getElementById('gm-y-mode');
+  if (el) el.textContent = _yManual
+    ? `✏️ 手動輸入（公式算出：${Math.round(gmFormulaY()).toLocaleString('zh-TW')}）`
+    : '🔄 依公式自動計算';
 }
 
 function fmtOnInput(inp) {
